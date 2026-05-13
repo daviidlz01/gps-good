@@ -151,7 +151,9 @@ input[type=file]{display:none}
 .legend{position:absolute;bottom:16px;right:16px;background:#fff;border:1px solid #d0d7de;border-radius:8px;padding:8px 12px;font-size:11px;z-index:1000;display:none}
 .leg-row{display:flex;align-items:center;gap:6px;padding:2px 0;color:#57606a}
 .leg-dot{width:10px;height:10px;border-radius:50%;border:2px solid white;box-shadow:0 1px 3px rgba(0,0,0,.3);flex-shrink:0}
-</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
@@ -377,15 +379,12 @@ input[type=file]{display:none}
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ═══════════════════════════════════════
    SUPABASE CONFIG
 ═══════════════════════════════════════ */
 const CFG_KEY = 'inc_supabase_cfg';
-let supabase = null;
+let sbClient = null;   // cliente Supabase (evita conflicto con la librería global)
 let currentUser = null;
 let currentRole = 'operador';
 
@@ -414,7 +413,7 @@ function saveConfig() {
 }
 
 function initSupabase(url, key) {
-  supabase = window.supabase.createClient(url, key);
+  sbClient = window.supabase.createClient(url, key);
   document.getElementById('config-banner').style.display = 'none';
   document.getElementById('login-screen').style.display  = 'flex';
   // Verificar si ya hay sesión activa
@@ -427,7 +426,7 @@ function initSupabase(url, key) {
    SESIÓN
 ═══════════════════════════════════════ */
 async function checkSession() {
-  const { data: { session } } = await supabase.auth.getSession();
+  const { data: { session } } = await sbClient.auth.getSession();
   if (session) {
     await afterLogin(session.user);
   }
@@ -438,7 +437,7 @@ async function doLogin() {
   const pass  = document.getElementById('l-pass').value;
   const err   = document.getElementById('login-err');
   err.textContent = 'Ingresando...';
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password: pass });
+  const { data, error } = await sbClient.auth.signInWithPassword({ email, password: pass });
   if (error) { err.textContent = 'Email o contraseña incorrectos'; return; }
   err.textContent = '';
   await afterLogin(data.user);
@@ -446,7 +445,7 @@ async function doLogin() {
 
 async function afterLogin(user) {
   // Leer rol del perfil
-  const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).single();
+  const { data: profile } = await sbClient.from('profiles').select('role').eq('id', user.id).single();
   currentRole = profile?.role || 'operador';
   currentUser = user;
   document.getElementById('login-screen').style.display = 'none';
@@ -456,7 +455,7 @@ async function afterLogin(user) {
 }
 
 async function doLogout() {
-  await supabase.auth.signOut();
+  await sbClient.auth.signOut();
   currentUser = null;
   document.getElementById('login-screen').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
@@ -515,7 +514,7 @@ function switchAdminTab(t) {
 }
 
 async function loadUsersList() {
-  const { data, error } = await supabase.from('profiles').select('*').order('created_at');
+  const { data, error } = await sbClient.from('profiles').select('*').order('created_at');
   const list = document.getElementById('users-list');
   if (error || !data) { list.innerHTML = '<p style="font-size:12px;color:#f85149">Error cargando usuarios</p>'; return; }
   list.innerHTML = '';
@@ -548,14 +547,14 @@ async function addUser() {
 
   // Crear usuario en Auth (necesita service key, usar función Edge o hacerlo por dashboard)
   // Por ahora usamos signUp para que el usuario se registre solo desde el frontend
-  const { data, error } = await supabase.auth.admin.createUser({ email, password: pass, email_confirm: true });
+  const { data, error } = await sbClient.auth.admin.createUser({ email, password: pass, email_confirm: true });
   if (error) {
     // Fallback: invitar por email
     err.textContent = 'Usá el dashboard de Supabase para crear usuarios, o invitálos por email';
     return;
   }
   // Guardar rol en profiles
-  await supabase.from('profiles').upsert({ id: data.user.id, email, role, active: true });
+  await sbClient.from('profiles').upsert({ id: data.user.id, email, role, active: true });
   err.textContent = '';
   document.getElementById('nu-user').value = '';
   document.getElementById('nu-pass').value = '';
@@ -563,7 +562,7 @@ async function addUser() {
 }
 
 async function toggleUserActive(id, currentActive) {
-  await supabase.from('profiles').update({ active: !currentActive }).eq('id', id);
+  await sbClient.from('profiles').update({ active: !currentActive }).eq('id', id);
   await loadUsersList();
 }
 
@@ -594,7 +593,7 @@ async function uploadBDAdmin(input) {
       // Subir archivo original a Storage
       addLog('☁️ Subiendo archivo a Storage...');
       const ts = new Date().toISOString().slice(0,10);
-      const { error: upErr } = await supabase.storage
+      const { error: upErr } = await sbClient.storage
         .from('bd-excel')
         .upload(`servicios_${ts}_${Date.now()}.xlsx`, file, { upsert: true });
       if (upErr) addLog('⚠️ Storage: ' + upErr.message);
@@ -603,7 +602,7 @@ async function uploadBDAdmin(input) {
 
       // Limpiar tabla anterior
       addLog('🗑️ Limpiando tabla de servicios anterior...');
-      const { error: delErr } = await supabase.from('servicios').delete().neq('servic', '__never__');
+      const { error: delErr } = await sbClient.from('servicios').delete().neq('servic', '__never__');
       if (delErr) addLog('⚠️ Error al limpiar: ' + delErr.message);
       pgfill.style.width = '35%';
 
@@ -631,7 +630,7 @@ async function uploadBDAdmin(input) {
       let inserted = 0;
       for (let i = 0; i < normalized.length; i += BATCH) {
         const batch = normalized.slice(i, i + BATCH);
-        const { error: insErr } = await supabase.from('servicios').insert(batch);
+        const { error: insErr } = await sbClient.from('servicios').insert(batch);
         if (insErr) { addLog('❌ Error en lote ' + (i/BATCH+1) + ': ' + insErr.message); break; }
         inserted += batch.length;
         const pct = 35 + Math.round((inserted / normalized.length) * 60);
@@ -688,7 +687,7 @@ async function filterBD() {
       renderBDList(res);
     } else {
       // Fallback: búsqueda en Supabase
-      const { data } = await supabase.from('servicios')
+      const { data } = await sbClient.from('servicios')
         .select('*')
         .or(`servic.ilike.%${q}%,calle.ilike.%${q}%,nombres.ilike.%${q}%`)
         .limit(60);
