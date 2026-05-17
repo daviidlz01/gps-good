@@ -7,19 +7,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
-/* ═══ SUPABASE CONFIG BANNER ═══ */
-#config-banner{position:fixed;inset:0;z-index:99999;background:#0d1117;display:flex;align-items:center;justify-content:center;padding:20px}
-.config-box{width:460px;background:#161b22;border:1px solid #30363d;border-radius:12px;padding:28px}
-.config-box h2{font-size:16px;font-weight:600;color:#e6edf3;margin-bottom:6px;display:flex;align-items:center;gap:8px}
-.config-box p{font-size:12px;color:#8b949e;margin-bottom:18px;line-height:1.6}
-.config-box label{display:block;font-size:11px;color:#8b949e;margin-bottom:4px;margin-top:12px}
-.config-box input{width:100%;padding:8px 12px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e6edf3;font-size:13px;outline:none;font-family:monospace}
-.config-box input:focus{border-color:#58a6ff}
-.config-save{width:100%;padding:9px;background:#1f6feb;border:none;border-radius:6px;color:#fff;font-size:14px;cursor:pointer;margin-top:18px;font-weight:500;font-family:inherit}
-.config-save:hover{background:#388bfd}
-.config-hint{font-size:11px;color:#8b949e;margin-top:12px;line-height:1.6}
-.config-hint a{color:#58a6ff}
-.config-err{font-size:12px;color:#f85149;margin-top:8px;min-height:18px}
+/* (config banner eliminado — credenciales fijas en el código) */
 
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,sans-serif;background:#f6f8fa}
@@ -155,24 +143,7 @@ input[type=file]{display:none}
 </head>
 <body>
 
-<!-- CONFIGURACIÓN SUPABASE (primera vez) -->
-<div id="config-banner">
-  <div class="config-box">
-    <h2><i class="ti ti-settings" style="font-size:18px;color:#58a6ff"></i> Configurar conexión a Supabase</h2>
-    <p>Necesitás ingresar tu URL y clave pública de Supabase una sola vez. Podés encontrarlos en <strong>supabase.com → tu proyecto → Settings → API</strong>.</p>
-    <label>URL del proyecto (Project URL)</label>
-    <input type="text" id="cfg-url" placeholder="https://xxxxxxxxxxxxxxxx.supabase.co" autocomplete="off">
-    <label>Clave pública (anon public key)</label>
-    <input type="text" id="cfg-key" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..." autocomplete="off">
-    <div class="config-err" id="cfg-err"></div>
-    <button class="config-save" onclick="saveConfig()">Guardar y continuar</button>
-    <div class="config-hint">
-      🔒 Estas claves se guardan solo en tu navegador (localStorage).<br>
-      La clave <strong>anon</strong> es pública y segura para usar en el frontend.<br>
-      <a href="https://supabase.com" target="_blank">Ir a supabase.com →</a>
-    </div>
-  </div>
-</div>
+<!-- config banner eliminado: credenciales fijas en el código -->
 
 <!-- LOGIN -->
 <div id="login-screen">
@@ -362,10 +333,16 @@ input[type=file]{display:none}
         <div class="ip-row"><span class="ip-lbl">Tarifa</span><span class="ip-val" id="ip-tarifa">-</span></div>
         <div class="ip-row"><span class="ip-lbl">Titular</span><span class="ip-val" id="ip-nombres">-</span></div>
         <div class="ip-row"><span class="ip-lbl">Ubicación</span><span class="ip-val" id="ip-tipo">-</span></div>
+        <div class="ip-row" id="ip-ruta-row" style="display:none"><span class="ip-lbl">Ruta/Folio</span><span class="ip-val" id="ip-ruta">-</span></div>
         <div class="ip-row" id="ip-nav-row" style="display:none">
           <a id="ip-nav-link" href="#" target="_blank" style="font-size:11px;color:#0969da;display:flex;align-items:center;gap:4px;margin-top:4px;text-decoration:none">
             <i class="ti ti-map-2" style="font-size:13px"></i> Abrir en Google Maps
           </a>
+        </div>
+        <div style="margin-top:8px;padding-top:6px;border-top:1px solid #f6f8fa">
+          <button id="ip-nb-btn" style="display:none;font-size:11px;padding:5px 10px;background:#f0ebff;color:#7c3aed;border:1px solid #c4b5fd;border-radius:5px;cursor:pointer;font-family:inherit;align-items:center;gap:5px;font-weight:500">
+            <i class="ti ti-users" style="font-size:12px"></i> Ver vecinos GPS (misma ruta)
+          </button>
         </div>
       </div>
 
@@ -373,6 +350,7 @@ input[type=file]{display:none}
         <div class="leg-row"><div class="leg-dot" style="background:#0969da"></div> Con GPS</div>
         <div class="leg-row"><div class="leg-dot" style="background:#bf8700"></div> Por dirección (aprox.)</div>
         <div class="leg-row"><div class="leg-dot" style="background:#1a7f37"></div> Búsqueda BD</div>
+        <div class="leg-row"><div class="leg-dot" style="background:#7c3aed"></div> Vecino GPS</div>
       </div>
     </div>
   </div>
@@ -383,10 +361,12 @@ input[type=file]{display:none}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 /* ═══════════════════════════════════════
-   SUPABASE CONFIG
+   SUPABASE — CREDENCIALES FIJAS
 ═══════════════════════════════════════ */
-const CFG_KEY = 'inc_supabase_cfg';
-let sbClient = null;   // cliente Supabase (evita conflicto con la librería global)
+const SUPA_URL = 'https://yhawsfbtmyopffaphcdc.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InloYXdzZmJ0bXlvcGZmYXBoY2RjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MzI3MDUsImV4cCI6MjA5NDIwODcwNX0.yjUW6ZFe9KGqM5-3toXfQEGXKPSNb185yzcEJeF_Tzo';
+
+let sbClient = null;
 let currentUser = null;
 let currentRole = 'operador';
 
@@ -395,34 +375,14 @@ let incData  = [];
 let incRows  = [];
 let map      = null;
 let markers  = [];
-let bdMarker = null;   // marcador temporal para búsqueda sin incidente
-let fixingLocation = false; // modo corrección de coordenadas
+let bdMarker = null;
+let neighborMarkers = [];   // marcadores de vecinos
+let fixingLocation = false;
 
-function getConfig() {
-  try { return JSON.parse(localStorage.getItem(CFG_KEY) || 'null'); } catch { return null; }
-}
-
-function saveConfig() {
-  const url = document.getElementById('cfg-url').value.trim();
-  const key = document.getElementById('cfg-key').value.trim();
-  const err = document.getElementById('cfg-err');
-  if (!url.startsWith('https://') || !url.includes('.supabase.co')) {
-    err.textContent = 'La URL debe tener formato https://xxx.supabase.co'; return;
-  }
-  if (!key.startsWith('eyJ')) {
-    err.textContent = 'La clave no parece válida (debe empezar con eyJ)'; return;
-  }
-  localStorage.setItem(CFG_KEY, JSON.stringify({ url, key }));
-  initSupabase(url, key);
-}
-
-function initSupabase(url, key) {
-  sbClient = window.supabase.createClient(url, key);
-  document.getElementById('config-banner').style.display = 'none';
-  document.getElementById('login-screen').style.display  = 'flex';
-  // Verificar si ya hay sesión activa
+function initSupabase() {
+  sbClient = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+  document.getElementById('login-screen').style.display = 'flex';
   checkSession();
-  // Cargar BD en background
   loadBDFromSupabase();
 }
 
@@ -491,6 +451,8 @@ async function loadBDFromSupabase() {
   if (allRows.length > 0) {
     bdMap = {};
     allRows.forEach(r => { bdMap[String(r.servic)] = r; });
+    // Construir índice por ruta para búsqueda de vecinos
+    buildRutaIndex();
     setBDStatus(true, allRows.length);
   } else {
     setBDStatus(false, 0, 'Sin datos — subí la BD desde Admin');
@@ -612,22 +574,51 @@ async function uploadBDAdmin(input) {
 
       // Preparar datos normalizados
       addLog('🔄 Normalizando datos...');
+
+      // Parseo inteligente de coordenadas
+      // Maneja: -24,2599 | -24.2599 | -24199619668 (entero Excel, 11 dígitos) | -6520390896799990
+      function parseCoord(val, isLat) {
+        if (val === '' || val == null) return null;
+        let s = String(val).trim().replace(',', '.');
+        let n = parseFloat(s);
+        if (isNaN(n)) return null;
+        // Rango válido Argentina: lat -55 a -21, lon -75 a -53
+        const [minV, maxV] = isLat ? [-55, -21] : [-75, -53];
+        if (n >= minV && n <= maxV) return Math.round(n * 1e8) / 1e8; // normal, limpiar precisión flotante
+        // Entero grande sin decimal (ej: -24199619668 → -24.199619668)
+        // Siempre 2 dígitos enteros en Argentina (-22 a -54 lat, -53 a -75 lon)
+        const abs = String(Math.abs(Math.trunc(n)));
+        if (abs.length >= 4) {
+          const reconstructed = -(parseFloat(abs.slice(0, 2) + '.' + abs.slice(2)));
+          if (reconstructed >= minV && reconstructed <= maxV) return reconstructed;
+        }
+        return null;
+      }
+
       const normalized = rows.map(row => {
         const r = {};
+        // Normalizar claves: minúsculas, sin espacios extra
         for (const k in row) r[k.trim().toLowerCase().replace(/ /g,'_')] = row[k];
         const servic = String(r['servic'] || r['nro_servic'] || '').trim();
-        if (!servic) return null;
+        if (!servic || servic === 'nan') return null;
+        // Coordenadas: acepta LATITUD/LONGITUD (nuevo) y LAT/LONG/LON (anterior)
+        const lat  = parseCoord(r['latitud'] ?? r['lat'], true);
+        const long = parseCoord(r['longitud'] ?? r['long'] ?? r['lon'], false);
         return {
           servic,
           calle:     String(r['calle']     || '').trim() || null,
-          num_domic: String(r['num_domic'] || r['num domic'] || r['numero'] || '').trim() || null,
+          num_domic: String(r['num_domic'] || r['num_domic.1'] || r['numero'] || '').trim() || null,
           nombres:   String(r['nombres']   || r['nombre'] || '').trim() || null,
-          tarifa:    String(r['tarifa']    || '').trim() || null,
-          lat:       parseFloat(String(r['lat'] || '').replace(',','.')) || null,
-          long:      parseFloat(String(r['long'] || r['lon'] || '').replace(',','.')) || null,
+          tarifa:    String(r['grupo_tarifa'] || r['tarifa'] || '').trim() || null,
+          ruta:      String(r['ruta']      || '').trim() || null,
+          folio:     parseInt(r['folio'] || r['nro_secuencia_rec'] || r['nro_secuencia_rec'] || '') || null,
+          lat,
+          long,
         };
       }).filter(Boolean);
-      addLog(`📊 ${normalized.length.toLocaleString()} servicios válidos`);
+
+      const conGPS = normalized.filter(r => r.lat && r.long).length;
+      addLog(`📊 ${normalized.length.toLocaleString()} servicios válidos — ${conGPS.toLocaleString()} con GPS`);
 
       // Insertar en lotes de 500
       const BATCH = 500;
@@ -861,6 +852,117 @@ function selectServic(servic, fromBD) {
   showPanel(servic, inc, bd);
 }
 
+/* ═══════════════════════════════════════
+   VECINOS POR RUTA / FOLIO
+═══════════════════════════════════════ */
+let rutaIndex = {}; // { ruta: [ {folio, servic}, ... ] ordenado por folio }
+
+function buildRutaIndex() {
+  rutaIndex = {};
+  Object.values(bdMap).forEach(r => {
+    if (!r.ruta || r.folio == null) return;
+    const key = String(r.ruta).trim();
+    if (!rutaIndex[key]) rutaIndex[key] = [];
+    rutaIndex[key].push({ folio: Number(r.folio), servic: String(r.servic) });
+  });
+  // Ordenar cada ruta por folio
+  Object.keys(rutaIndex).forEach(k => {
+    rutaIndex[k].sort((a, b) => a.folio - b.folio);
+  });
+}
+
+function getNeighbors(servic, n = 5) {
+  const bd = bdMap[servic];
+  if (!bd || !bd.ruta || bd.folio == null) return [];
+  const key  = String(bd.ruta).trim();
+  const list = rutaIndex[key] || [];
+  const idx  = list.findIndex(x => x.servic === servic);
+  if (idx === -1) return [];
+  const start = Math.max(0, idx - n);
+  const end   = Math.min(list.length - 1, idx + n);
+  return list.slice(start, end + 1)
+    .filter(x => x.servic !== servic)
+    .map(x => ({ ...bdMap[x.servic], _distFolio: Math.abs(x.folio - Number(bd.folio)) }));
+}
+
+function showNeighbors(servic) {
+  // Limpiar vecinos anteriores
+  clearNeighborMarkers();
+
+  const neighbors = getNeighbors(servic, 5);
+  const withGPS   = neighbors.filter(n => n.lat && n.long);
+
+  if (!withGPS.length) {
+    alert('Ningún vecino cercano (±5 folios en la misma ruta) tiene coordenadas GPS.');
+    return;
+  }
+
+  initMapIfNeeded();
+
+  withGPS.forEach(nb => {
+    const icon = L.divIcon({
+      className: '',
+      html: `<div style="width:14px;height:14px;border-radius:50%;background:#7c3aed;border:2px solid white;box-shadow:0 1px 5px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center">
+               <div style="width:5px;height:5px;border-radius:50%;background:white"></div>
+             </div>`,
+      iconAnchor: [7, 7]
+    });
+    const m = L.marker([nb.lat, nb.long], { icon });
+    m._servic = String(nb.servic);
+    m._isNeighbor = true;
+    m.bindPopup(
+      `<b>Vecino — Serv. ${nb.servic}</b><br>` +
+      `<small>${nb.calle || ''} ${nb.num_domic || ''}</small><br>` +
+      `<small>Ruta: ${nb.ruta} | Folio: ${nb.folio} | Δ${nb._distFolio}</small><br>` +
+      `<a href="https://www.google.com/maps?q=${nb.lat},${nb.long}" target="_blank" style="font-size:11px;color:#7c3aed">📍 Google Maps</a>`
+    );
+    m.on('click', () => selectServic(String(nb.servic)));
+    m.addTo(map);
+    neighborMarkers.push(m);
+  });
+
+  // Centrar mapa para ver el servicio + vecinos
+  const allPts = [
+    ...(bdMap[servic]?.lat ? [[bdMap[servic].lat, bdMap[servic].long]] : []),
+    ...withGPS.map(n => [n.lat, n.long])
+  ];
+  if (allPts.length > 1) map.fitBounds(allPts, { padding: [50, 50] });
+  else if (allPts.length === 1) map.setView(allPts[0], 16);
+
+  // Mostrar resumen en panel
+  const panel = document.getElementById('info-panel');
+  panel.style.display = 'block';
+  const existingNbSec = document.getElementById('nb-section');
+  if (existingNbSec) existingNbSec.remove();
+  const nbSec = document.createElement('div');
+  nbSec.id = 'nb-section';
+  nbSec.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid #e1e4e8';
+  nbSec.innerHTML = `
+    <div style="font-size:11px;font-weight:600;color:#7c3aed;margin-bottom:4px">
+      <i class="ti ti-users" style="font-size:12px"></i> ${withGPS.length} vecinos GPS encontrados
+    </div>` +
+    withGPS.map(nb =>
+      `<div onclick="selectServic('${nb.servic}')" style="font-size:11px;cursor:pointer;padding:3px 0;color:#57606a;border-bottom:1px solid #f6f8fa">
+         <span style="color:#7c3aed;font-weight:600">Serv. ${nb.servic}</span>
+         — ${nb.calle || ''} ${nb.num_domic || ''}
+         <span style="color:#8b949e">(Δ${nb._distFolio} folios)</span>
+       </div>`
+    ).join('') +
+    `<div style="margin-top:6px">
+       <button onclick="clearNeighborMarkers()" style="font-size:11px;padding:3px 8px;border:1px solid #d0d7de;border-radius:4px;background:#f6f8fa;cursor:pointer;font-family:inherit">
+         <i class="ti ti-x" style="font-size:11px"></i> Ocultar vecinos
+       </button>
+     </div>`;
+  panel.appendChild(nbSec);
+}
+
+function clearNeighborMarkers() {
+  neighborMarkers.forEach(m => { if (map) map.removeLayer(m); });
+  neighborMarkers = [];
+  const sec = document.getElementById('nb-section');
+  if (sec) sec.remove();
+}
+
 function initMapIfNeeded() {
   document.getElementById('map-ph').style.display = 'none';
   document.getElementById('map').style.display    = 'block';
@@ -995,6 +1097,21 @@ function showPanel(servic, inc, bd) {
   document.getElementById('ip-nombres').textContent = bd ? (bd.nombres   || '-') : '-';
   document.getElementById('ip-tipo').textContent    = !bd ? 'No en BD' : (bd.lat ? 'GPS exacto' : 'Solo dirección');
 
+  // Mostrar ruta y folio si existen
+  const rutaRow = document.getElementById('ip-ruta-row');
+  if (bd && bd.ruta) {
+    document.getElementById('ip-ruta').textContent = 'Ruta ' + bd.ruta + (bd.folio ? ' — Folio ' + bd.folio : '');
+    rutaRow.style.display = 'flex';
+  } else {
+    rutaRow.style.display = 'none';
+  }
+
+  // Botón vecinos: mostrar si tiene ruta y no tiene GPS (o siempre)
+  const nbBtn = document.getElementById('ip-nb-btn');
+  const hasNeighborData = bd && bd.ruta && bd.folio != null;
+  nbBtn.style.display = hasNeighborData ? 'inline-flex' : 'none';
+  nbBtn.onclick = () => showNeighbors(servic);
+
   const navRow  = document.getElementById('ip-nav-row');
   const navLink = document.getElementById('ip-nav-link');
   if (bd && bd.lat && bd.long) {
@@ -1080,13 +1197,7 @@ function renderMap() {
    ARRANQUE
 ═══════════════════════════════════════ */
 (function init() {
-  const cfg = getConfig();
-  if (cfg && cfg.url && cfg.key) {
-    document.getElementById('config-banner').style.display = 'none';
-    document.getElementById('login-screen').style.display  = 'flex';
-    initSupabase(cfg.url, cfg.key);
-  }
-  // Si no hay config, el banner ya está visible
+  initSupabase();
 })();
 </script>
 </body>
