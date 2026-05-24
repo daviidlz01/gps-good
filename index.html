@@ -346,6 +346,15 @@ input[type=file]{display:none}
       </div>
     </div><!-- /sidebar -->
 
+    <!-- BARRA PENDIENTES GPS -->
+    <style>
+    #pending-gps-bar{display:none;position:fixed;bottom:0;left:0;width:292px;z-index:900;background:#fff8e1;border-top:2px solid #f59e0b;padding:9px 12px;flex-direction:column;gap:6px;box-shadow:0 -2px 8px rgba(0,0,0,.08)}
+    #pending-gps-bar p{font-size:11px;color:#92400e;line-height:1.4}
+    #pending-gps-bar strong{color:#78350f}
+    #pending-gps-btn{align-self:stretch;padding:6px;background:#f59e0b;color:#fff;border:none;border-radius:5px;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:5px}
+    #pending-gps-btn:hover{background:#d97706}
+    </style>
+
     <div class="map-area">
       <div class="map-ph" id="map-ph">
         <i class="ti ti-map-2"></i>
@@ -377,6 +386,15 @@ input[type=file]{display:none}
       </div>
     </div>
   </div>
+
+  <!-- BARRA PENDIENTES GPS — fuera del main, pegada al fondo del sidebar -->
+  <div id="pending-gps-bar">
+    <p>📍 Quedan <strong><span id="pending-gps-count">0</span></strong> servicios sin ubicación GPS.</p>
+    <button id="pending-gps-btn" onclick="goNextPendingGPS()">
+      <i class="ti ti-map-pin-question" style="font-size:13px"></i>
+      Asignar ubicación uno a uno →
+    </button>
+  </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -390,10 +408,11 @@ const SUPA_URL = 'https://yhawsfbtmyopffaphcdc.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InloYXdzZmJ0bXlvcGZmYXBoY2RjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MzI3MDUsImV4cCI6MjA5NDIwODcwNX0.yjUW6ZFe9KGqM5-3toXfQEGXKPSNb185yzcEJeF_Tzo';
 
 let sbClient = null, currentUser = null, currentRole = 'operador';
-let bdMap = {}, incData = [], incRows = [], ecoSet = new Set();
+let bdMap = {}, incData = [], incRows = [];
 let map = null, markers = [], bdMarker = null, neighborMarkers = [];
 let rutaIndex = {}, fixingLocation = false, fixingServic = null;
 let bdSearchTimer = null;
+let sinGPSQueue = [], sinGPSIdx = 0;
 
 /* ═══════════════════════════════════════
    INIT
@@ -443,25 +462,72 @@ async function doLogout() {
 }
 
 /* ═══════════════════════════════════════
-   ECO (tabla: eco_servicios { servic text PK })
+   ECO — tabla: eco_servicios { servic PK, estado text ('no_habilitado'|'probable') }
+   Por defecto TODOS están habilitados.
+   ecoMap: { servic → 'no_habilitado' | 'probable' }
 ═══════════════════════════════════════ */
+let ecoMap = {}; // servic → estado (ausente = habilitado)
+
 async function loadEcoSet() {
-  const { data } = await sbClient.from('eco_servicios').select('servic');
-  ecoSet = new Set((data || []).map(r => String(r.servic)));
+  const { data } = await sbClient.from('eco_servicios').select('servic, estado');
+  ecoMap = {};
+  (data || []).forEach(r => { ecoMap[String(r.servic)] = r.estado || 'no_habilitado'; });
+}
+
+// Retorna: 'habilitado' | 'no_habilitado' | 'probable'
+function getEcoEstado(servic) {
+  return ecoMap[String(servic)] || 'habilitado';
+}
+
+async function setEcoEstado(servic, estado) {
+  if (estado === 'habilitado') {
+    await sbClient.from('eco_servicios').delete().eq('servic', servic);
+    delete ecoMap[servic];
+  } else {
+    await sbClient.from('eco_servicios').upsert({ servic, estado });
+    ecoMap[servic] = estado;
+  }
 }
 
 async function toggleEco(servic) {
-  if (ecoSet.has(servic)) {
-    await sbClient.from('eco_servicios').delete().eq('servic', servic);
-    ecoSet.delete(servic);
+  const actual = getEcoEstado(servic);
+  // Ciclo: habilitado → no_habilitado → habilitado
+  const nuevo = actual === 'habilitado' ? 'no_habilitado' : 'habilitado';
+  await setEcoEstado(servic, nuevo);
+
+  // Si se marcó no_habilitado, poner los ±2 folios dentro de ±300 como 'probable'
+  if (nuevo === 'no_habilitado') {
+    const bd = bdMap[servic];
+    if (bd && bd.ruta && bd.folio != null) {
+      const { prev, next } = getNeighborsSplit(servic, 2);
+      const candidatos = [...prev, ...next].filter(n => n._delta <= 300);
+      for (const nb of candidatos) {
+        const s = String(nb.servic);
+        if (getEcoEstado(s) === 'habilitado') {
+          await setEcoEstado(s, 'probable');
+        }
+      }
+    }
   } else {
-    await sbClient.from('eco_servicios').insert({ servic });
-    ecoSet.add(servic);
+    // Si se re-habilitó, quitar 'probable' de los vecinos que lo tenían por este servicio
+    const bd = bdMap[servic];
+    if (bd && bd.ruta && bd.folio != null) {
+      const { prev, next } = getNeighborsSplit(servic, 2);
+      for (const nb of [...prev, ...next]) {
+        if (getEcoEstado(String(nb.servic)) === 'probable') {
+          await setEcoEstado(String(nb.servic), 'habilitado');
+        }
+      }
+    }
   }
+
   renderSGPS();
-  // Actualizar panel si está abierto
-  const curTitle = document.getElementById('ip-title').textContent;
-  if (curTitle.includes(servic)) renderPanel(servic);
+  // Refrescar panel si está abierto
+  const titleEl = document.getElementById('ip-title');
+  if (titleEl && titleEl.textContent.includes(servic)) {
+    const inc = incData.find(d => d.servic === servic);
+    renderPanel(servic, inc, bdMap[servic], false);
+  }
 }
 
 /* ═══════════════════════════════════════
@@ -493,7 +559,35 @@ function setBDStatus(ok, cnt, msg) {
   document.getElementById('bd-dot').className = 'dot ' + (ok ? 'ok' : (cnt > 0 ? 'warn' : 'empty'));
   document.getElementById('bd-status').textContent = msg || (ok ? 'BD cargada' : 'Sin datos');
   document.getElementById('bd-count').textContent  = ok ? cnt.toLocaleString() + ' servicios' : '';
-  if (ok) document.getElementById('main-tabs').style.display = 'flex';
+  if (ok) {
+    document.getElementById('main-tabs').style.display = 'flex';
+    updatePendingGPSBar();
+  }
+}
+
+function updatePendingGPSBar() {
+  sinGPSQueue = Object.values(bdMap).filter(r => !r.lat || !r.long);
+  const bar = document.getElementById('pending-gps-bar');
+  const cnt = document.getElementById('pending-gps-count');
+  if (!bar) return;
+  if (sinGPSQueue.length === 0) { bar.style.display = 'none'; return; }
+  bar.style.display = 'flex';
+  cnt.textContent = sinGPSQueue.length.toLocaleString();
+  sinGPSIdx = 0;
+}
+
+function goNextPendingGPS() {
+  if (!sinGPSQueue.length) return;
+  const item = sinGPSQueue[sinGPSIdx % sinGPSQueue.length];
+  sinGPSIdx++;
+  initMapIfNeeded();
+  switchTab('bd');
+  // Seleccionar en lista BD
+  selectServic(String(item.servic), true);
+  // Mostrar vecinos automáticamente si tiene ruta/folio
+  setTimeout(() => {
+    if (item.ruta && item.folio != null) showNeighborMarkers(String(item.servic));
+  }, 400);
 }
 
 /* ═══════════════════════════════════════
@@ -564,22 +658,24 @@ function renderSGPS() {
   let items    = Object.values(bdMap);
 
   if (q) items = items.filter(r => String(r.servic).includes(q) || (r.calle||'').toLowerCase().includes(q) || (r.nombres||'').toLowerCase().includes(q));
-  if (filter === 'eco')   items = items.filter(r => ecoSet.has(String(r.servic)));
-  if (filter === 'noeco') items = items.filter(r => !ecoSet.has(String(r.servic)));
+  if (filter === 'eco')   items = items.filter(r => getEcoEstado(String(r.servic)) === 'no_habilitado');
+  if (filter === 'noeco') items = items.filter(r => getEcoEstado(String(r.servic)) === 'habilitado');
 
   document.getElementById('sgps-count').textContent = items.length.toLocaleString() + ' servicios';
   const list = document.getElementById('sgps-list');
   if (!items.length) { list.innerHTML='<p style="font-size:12px;color:#8b949e;padding:8px 0">Sin resultados</p>'; return; }
   list.innerHTML = '';
   items.slice(0, 120).forEach(r => {
-    const isEco = ecoSet.has(String(r.servic));
+    const ecoEst = getEcoEstado(String(r.servic));
+    const ecoColors = { habilitado:'#3fb950', no_habilitado:'#f85149', probable:'#e3b341' };
+    const ecoLabels = { habilitado:'⚡ Habilitado', no_habilitado:'✕ No hab.', probable:'⚠️ Probable' };
     const div = document.createElement('div'); div.className = 'sgps-row';
     div.innerHTML = `
       <span class="sgps-servic">${r.servic}</span>
       <span class="sgps-addr">${r.calle||''} ${r.num_domic||''}</span>
-      <span class="sgps-badge ${isEco?'eco':'neco'}">${isEco?'⚡ Eco':'Sin eco'}</span>
+      <span class="sgps-badge" style="background:${ecoColors[ecoEst]}22;color:${ecoColors[ecoEst]}">${ecoLabels[ecoEst]}</span>
       <div class="sgps-actions">
-        <button class="ua-btn" onclick="toggleEco('${r.servic}')" style="font-size:10px;padding:2px 7px">${isEco?'Quitar':'Habilitar'}</button>
+        <button class="ua-btn" onclick="toggleEco('${r.servic}')" style="font-size:10px;padding:2px 7px">${ecoEst==='habilitado'?'Marcar no hab.':'Restablecer'}</button>
       </div>`;
     list.appendChild(div);
   });
@@ -762,14 +858,15 @@ function renderIncList(data){
     const div=document.createElement('div'); div.className='ri'; div.dataset.servic=item.servic;
     const ginfo=gmap[item.servic];
     const isAsig=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
-    const isEco=ecoSet.has(item.servic);
+    const ecoEst=getEcoEstado(item.servic);
     let tags='';
     if(!item.bd) tags='<span class="tag nf">No en BD</span>';
     else if(item.bd.lat&&item.bd.long) tags='<span class="tag coord">GPS</span>';
     else tags='<span class="tag addr">Sin GPS</span>';
     if(isAsig) tags+=' <span class="tag asig">⚡ Asignada</span>';
     if(ginfo&&ginfo.count>1&&ginfo.isRep) tags+=` <span class="tag grupo">Grupo ×${ginfo.count}</span>`;
-    if(isEco) tags+=' <span class="tag eco-tag">🌿 Eco</span>';
+    if(ecoEst==='no_habilitado') tags+=' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>';
+    if(ecoEst==='probable') tags+=' <span class="tag addr">⚠️ Prob. eco</span>';
     const sub=item.bd?((item.bd.calle||'')+(item.bd.num_domic?' '+item.bd.num_domic:'')):'No en BD';
     const incLbl=item.incField?' — INC '+item.incField:'';
     div.innerHTML=`<div class="ri-main">Serv. ${item.servic}${incLbl}</div><div class="ri-sub">${sub}</div><div>${tags}</div>`;
@@ -806,9 +903,9 @@ async function filterBD(){
     res.forEach(r=>{
       const div=document.createElement('div'); div.className='ri'; div.dataset.servic=String(r.servic);
       const hasInc=incData.some(d=>d.servic===String(r.servic));
-      const isEco=ecoSet.has(String(r.servic));
+      const ecoEst=getEcoEstado(String(r.servic));
       const tag=hasInc?'<span class="tag hasinc">Con incidente</span>':(r.lat&&r.long?'<span class="tag coord">GPS</span>':'<span class="tag addr">Sin GPS</span>');
-      const ecoTag=isEco?' <span class="tag eco-tag">🌿 Eco</span>':'';
+      const ecoTag=ecoEst==='no_habilitado'?' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>':(ecoEst==='probable'?' <span class="tag addr">⚠️ Prob.</span>':'');
       div.innerHTML=`<div class="ri-main">Serv. ${r.servic}</div><div class="ri-sub">${r.calle||''} ${r.num_domic||''} — ${r.nombres||''}</div><div>${tag}${ecoTag}</div>`;
       div.addEventListener('click',()=>selectServic(String(r.servic),true));
       list.appendChild(div);
@@ -856,7 +953,6 @@ function renderPanel(servic,inc,bd,fromBD){
   const gmap=buildGroupMap();
   const ginfo=gmap[servic];
   const isAsig=inc&&inc.estadoField&&inc.estadoField.toUpperCase().includes('CUADRILLA');
-  const isEco=ecoSet.has(servic);
 
   let html='';
 
@@ -883,18 +979,30 @@ function renderPanel(servic,inc,bd,fromBD){
     if(bd.ruta) html+=row('Ruta/Folio','Ruta '+bd.ruta+(bd.folio?' — F.'+bd.folio:''));
     html+=row('Ubicación',bd.lat?'GPS exacto':'Solo dirección');
     if(bd.lat&&bd.long){
+      const mapsLink=`https://www.google.com/maps?q=${bd.lat},${bd.long}`;
       html+=`<div class="ip-row">
-        <span class="ip-lbl">Coordenadas</span>
+        <span class="ip-lbl">Google Maps</span>
         <span style="display:flex;align-items:center;gap:5px;justify-content:flex-end">
-          <span class="ip-val" style="font-size:10px;font-family:monospace">${bd.lat.toFixed(6)}, ${bd.long.toFixed(6)}</span>
-          <button onclick="copyCoords(${bd.lat},${bd.long},this)" title="Copiar coordenadas" style="font-size:11px;padding:2px 6px;background:#f0f6ff;color:#0969da;border:1px solid #c8d8f0;border-radius:4px;cursor:pointer;font-family:inherit;flex-shrink:0">
-            <i class="ti ti-copy" style="font-size:11px"></i>
+          <a href="${mapsLink}" target="_blank" style="font-size:11px;color:#0969da;text-decoration:none">Ver en mapa</a>
+          <button onclick="copyGMaps('${bd.lat}','${bd.long}',this)" title="Copiar link de Google Maps" style="font-size:11px;padding:2px 7px;background:#f0f6ff;color:#0969da;border:1px solid #c8d8f0;border-radius:4px;cursor:pointer;font-family:inherit;flex-shrink:0;display:flex;align-items:center;gap:3px">
+            <i class="ti ti-copy" style="font-size:11px"></i> Copiar link
           </button>
         </span>
       </div>`;
     }
-    if(isEco) html+=`<div class="ip-row"><span class="ip-lbl">Eco</span><span class="ip-val" style="color:#1a7f37">⚡ Habilitado</span></div>`;
-    if(!isEco&&ecoSet.size>=0) html+=`<div class="ip-row"><span class="ip-lbl">Eco</span><span class="ip-val" style="color:#57606a">No habilitado</span></div>`;
+    // Eco button
+    const ecoEst = getEcoEstado(servic);
+    const ecoColors = { habilitado:'#1a7f37', no_habilitado:'#cf222e', probable:'#9a6700' };
+    const ecoLabels = { habilitado:'⚡ Habilitado', no_habilitado:'✕ No habilitado', probable:'⚠️ Probable' };
+    html+=`<div class="ip-row" style="align-items:center">
+      <span class="ip-lbl">Eco</span>
+      <span style="display:flex;align-items:center;gap:5px;justify-content:flex-end">
+        <span style="font-size:11px;font-weight:600;color:${ecoColors[ecoEst]}">${ecoLabels[ecoEst]}</span>
+        <button onclick="toggleEco('${servic}')" style="font-size:10px;padding:2px 7px;background:#f6f8fa;color:#57606a;border:1px solid #d0d7de;border-radius:4px;cursor:pointer;font-family:inherit;flex-shrink:0">
+          ${ecoEst==='habilitado'?'Marcar no hab.':'Restablecer'}
+        </button>
+      </span>
+    </div>`;
   } else {
     html+=`<div class="ip-row"><span class="ip-lbl">BD</span><span class="ip-val" style="color:#cf222e">No encontrado</span></div>`;
   }
@@ -1130,17 +1238,14 @@ async function showBDMarker(servic,bd){
   }else{alert('Sin coordenadas ni dirección.');}
 }
 
-function copyCoords(lat, lng, btn) {
-  const text = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-  navigator.clipboard.writeText(text).then(() => {
+function copyGMaps(lat, lng, btn) {
+  const link = `https://www.google.com/maps?q=${lat},${lng}`;
+  navigator.clipboard.writeText(link).then(() => {
     const orig = btn.innerHTML;
-    btn.innerHTML = '<i class="ti ti-check" style="font-size:11px"></i>';
+    btn.innerHTML = '<i class="ti ti-check" style="font-size:11px"></i> Copiado';
     btn.style.background = '#dafbe1'; btn.style.color = '#1a7f37'; btn.style.borderColor = '#a8e6bf';
-    setTimeout(() => { btn.innerHTML = orig; btn.style.background = ''; btn.style.color = ''; btn.style.borderColor = ''; }, 1500);
-  }).catch(() => {
-    // fallback para navegadores sin clipboard API
-    prompt('Copiá las coordenadas:', text);
-  });
+    setTimeout(() => { btn.innerHTML = orig; btn.style.background = ''; btn.style.color = ''; btn.style.borderColor = ''; }, 1800);
+  }).catch(() => { prompt('Copiá el link de Google Maps:', link); });
 }
 
 /* Fix location */
