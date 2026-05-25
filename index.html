@@ -295,9 +295,9 @@ input[type=file]{display:none}
         </div>
         <label class="upload-btn" for="file-inc">
           <i class="ti ti-file-alert"></i>
-          <span>Subir Excel de incidentes (.xlsx)</span>
+          <span>Subir Excel de incidentes (.xlsx / .xlsb)</span>
         </label>
-        <input type="file" id="file-inc" accept=".xlsx,.xls" onchange="loadInc(this)">
+        <input type="file" id="file-inc" accept=".xlsx,.xls,.xlsb" onchange="loadInc(this)">
         <div id="col-sel-wrap" style="display:none">
           <div style="font-size:10px;color:#57606a;margin-top:6px;margin-bottom:3px">Columna con N° de servicio:</div>
           <div class="col-row">
@@ -753,7 +753,28 @@ async function uploadBDAdmin(input) {
 }
 
 /* ═══════════════════════════════════════
-   INCIDENTES
+/* ═══════════════════════════════════════
+   UTILIDADES DE FORMATO
+═══════════════════════════════════════ */
+// Convierte serial de Excel o timestamp a HH:MM legible
+function parseHora(val) {
+  if (val === '' || val == null) return '';
+  if (typeof val === 'number') {
+    // Serial Excel: la parte decimal es la hora del día
+    const frac = val % 1;
+    const totalSecs = Math.round(frac * 86400);
+    const h = String(Math.floor(totalSecs / 3600)).padStart(2, '0');
+    const m = String(Math.floor((totalSecs % 3600) / 60)).padStart(2, '0');
+    return h + ':' + m;
+  }
+  const s = String(val).trim();
+  const match = s.match(/(\d{1,2}:\d{2})/);
+  if (match) return match[1];
+  return s;
+}
+
+/* ═══════════════════════════════════════
+   INCIDENTES — acepta .xlsx y .xlsb
 ═══════════════════════════════════════ */
 function loadInc(input){
   const file=input.files[0]; if(!file)return;
@@ -761,7 +782,13 @@ function loadInc(input){
   reader.onload=e=>{
     try{
       const wb=XLSX.read(e.target.result,{type:'array'});
-      incRows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:true,defval:''});
+      // Si tiene hoja DETALLE (archivo Responder) usarla, si no la primera
+      const sheetName=wb.SheetNames.includes('DETALLE')?'DETALLE':wb.SheetNames[0];
+      const isDetalle=sheetName==='DETALLE';
+      // La hoja DETALLE tiene 2 filas de título antes del header real
+      incRows=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{
+        raw:true, defval:'', range: isDetalle ? 2 : 0
+      });
       if(!incRows.length)return;
       const cols=Object.keys(incRows[0]);
       const sel=document.getElementById('col-select'); sel.innerHTML='';
@@ -772,7 +799,7 @@ function loadInc(input){
       });
       document.getElementById('col-sel-wrap').style.display='block';
       document.getElementById('inc-dot').className='dot warn';
-      document.getElementById('inc-status').textContent=incRows.length+' incidentes cargados';
+      document.getElementById('inc-status').textContent=incRows.length+' filas'+(isDetalle?' (hoja DETALLE)':'');
       if(Object.keys(bdMap).length>0)applyCol();
     }catch(err){document.getElementById('inc-status').textContent='Error: '+err.message;}
   };
@@ -787,23 +814,73 @@ function detectKey(rows,kws){
 function applyCol(){
   if(!incRows.length||!Object.keys(bdMap).length)return;
   const col=document.getElementById('col-select').value;
-  const cInc=detectKey(incRows,['INCID','INC']);
-  const cHora=detectKey(incRows,['HORA','TIME','FECHA']);
-  const cMot=detectKey(incRows,['MOTIVO','CAUSA','TIPO','DESC']);
+  const cInc   =detectKey(incRows,['INCID','INC']);
+  const cHora  =detectKey(incRows,['HORA','TIME','FECHA_HORA_SAL','FECHA']);
+  const cMot   =detectKey(incRows,['MOTIVO','CAUSA','TIPO','DESC']);
   const cEstado=detectKey(incRows,['ESTADO','STATUS']);
+  const cSeta  =detectKey(incRows,['SET_RESPONDER','SET_GESCO','SETA','SET ','_SET','SET$']);
+  const cNombre=detectKey(incRows,['NOMBRE','NAME']);
+  const cApell =detectKey(incRows,['APELL','SURNAME']);
+  const cDist  =detectKey(incRows,['DISTRIB','BARRIO']);
+  const cRuta  =detectKey(incRows,['RUTA']);
+  const cFolio =detectKey(incRows,['FOLIO']);
 
-  incData=incRows.map(row=>({
-    servic:String(row[col]||'').trim(),
-    bd:bdMap[String(row[col]||'').trim()]||null,
-    row,
-    incField:cInc?String(row[cInc]||'').trim():'',
-    horaField:cHora?String(row[cHora]||'').trim():'',
-    motField:cMot?String(row[cMot]||'').trim():'',
-    estadoField:cEstado?String(row[cEstado]||'').trim():'',
-  }));
+  incData=incRows.map(row=>{
+    const rawServic=row[col];
+    const servic=rawServic!=null&&rawServic!==''?String(rawServic).trim():'';
+    const bd=servic?bdMap[servic]||null:null;
+
+    // Para reclamos sin servicio: intentar buscar por seta en la BD
+    let bdFallback=null, fallbackType=null;
+    if(!bd&&!servic){
+      const seta=cSeta?String(row[cSeta]||'').trim():'';
+      const nombre=cNombre?String(row[cNombre]||'').trim():'';
+      const apell=cApell?String(row[cApell]||'').trim():'';
+      const ruta=cRuta?String(row[cRuta]||'').trim():'';
+      const folio=cFolio?String(row[cFolio]||'').trim():'';
+
+      // Buscar por seta (campo seta en BD)
+      if(seta&&seta!=='UNKNOWNSUBSTATIONID'){
+        const match=Object.values(bdMap).find(r=>r.seta===seta);
+        if(match){bdFallback=match; fallbackType='seta:'+seta;}
+      }
+      // Si no, buscar por nombre+apellido
+      if(!bdFallback&&nombre&&apell){
+        const full=(nombre+' '+apell).toLowerCase();
+        const match=Object.values(bdMap).find(r=>{
+          const n=(r.nombres||'').toLowerCase();
+          return n&&(n.includes(nombre.toLowerCase())||n.includes(apell.toLowerCase()));
+        });
+        if(match){bdFallback=match; fallbackType='nombre:'+nombre+' '+apell;}
+      }
+      // Si no, buscar por ruta+folio
+      if(!bdFallback&&ruta&&folio){
+        const match=Object.values(bdMap).find(r=>String(r.ruta)===ruta&&String(r.folio)===folio);
+        if(match){bdFallback=match; fallbackType='ruta/folio';}
+      }
+    }
+
+    return{
+      servic: servic || ('SIN_SERV_'+Math.random().toString(36).slice(2,6)),
+      servic_real: servic,
+      bd: bd||bdFallback,
+      bdFallback: !!bdFallback,
+      fallbackType,
+      row,
+      incField:   cInc   ?String(row[cInc]   ||'').trim():'',
+      horaField:  cHora  ?parseHora(row[cHora]):'',
+      motField:   cMot   ?String(row[cMot]   ||'').trim():'',
+      estadoField:cEstado?String(row[cEstado]||'').trim():'',
+      setaField:  cSeta  ?String(row[cSeta]  ||'').trim():'',
+      nombreField:(cNombre?String(row[cNombre]||''):'')+(cApell?' '+String(row[cApell]||''):''),
+    };
+  });
 
   const found=incData.filter(d=>d.bd).length;
-  document.getElementById('col-match').textContent=found+'/'+incData.length+' hallados';
+  const sinServ=incData.filter(d=>!d.servic_real).length;
+  const conFallback=incData.filter(d=>d.bdFallback).length;
+  document.getElementById('col-match').textContent=
+    found+'/'+incData.length+' hallados'+(sinServ?` (${sinServ} sin serv.)`:'')+(conFallback?` (${conFallback} por seta/nombre)`:'');
   document.getElementById('inc-dot').className='dot ok';
   document.getElementById('stats-sec').style.display='block';
   document.getElementById('st-total').textContent=incData.length;
@@ -867,9 +944,14 @@ function renderIncList(data){
     if(ginfo&&ginfo.count>1&&ginfo.isRep) tags+=` <span class="tag grupo">Grupo ×${ginfo.count}</span>`;
     if(ecoEst==='no_habilitado') tags+=' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>';
     if(ecoEst==='probable') tags+=' <span class="tag addr">⚠️ Prob. eco</span>';
-    const sub=item.bd?((item.bd.calle||'')+(item.bd.num_domic?' '+item.bd.num_domic:'')):'No en BD';
+    if(item.bdFallback) tags+=` <span class="tag addr" title="${item.fallbackType}">📡 Ubicado por ${item.fallbackType?.split(':')[0]||'búsqueda'}</span>`;
+    const sub=item.bd
+      ?((item.bd.calle||'')+(item.bd.num_domic?' '+item.bd.num_domic:''))
+      :(item.setaField?'Seta: '+item.setaField:(item.nombreField||'Sin servicio asignado'));
+    const mainLabel=item.servic_real?'Serv. '+item.servic_real
+      :(item.setaField?'Seta '+item.setaField:'Sin serv.');
     const incLbl=item.incField?' — INC '+item.incField:'';
-    div.innerHTML=`<div class="ri-main">Serv. ${item.servic}${incLbl}</div><div class="ri-sub">${sub}</div><div>${tags}</div>`;
+    div.innerHTML=`<div class="ri-main">${mainLabel}${incLbl}</div><div class="ri-sub">${sub}</div><div>${tags}</div>`;
     div.addEventListener('click',()=>selectServic(item.servic,false));
     list.appendChild(div);
   });
@@ -970,7 +1052,15 @@ function renderPanel(servic,inc,bd,fromBD){
 
   // Datos del servicio
   html+=`<div class="ip-section-title" style="font-size:10px;font-weight:600;color:#57606a;text-transform:uppercase;margin-top:10px;padding-top:8px;border-top:1px solid #e1e4e8;margin-bottom:6px">Servicio</div>`;
-  html+=row('N° Servicio',servic);
+  if(inc&&!inc.servic_real){
+    // Sin número de servicio — mostrar info de búsqueda
+    html+=`<div class="ip-row"><span class="ip-lbl">N° Servicio</span><span class="ip-val" style="color:#9a6700">Sin asignar</span></div>`;
+    if(inc.setaField) html+=row('Seta',inc.setaField);
+    if(inc.nombreField?.trim()) html+=row('Titular reclamo',inc.nombreField.trim());
+    if(inc.fallbackType) html+=`<div class="ip-row"><span class="ip-lbl">Ubicado por</span><span class="ip-val" style="color:#9a6700;font-size:10px">${inc.fallbackType}</span></div>`;
+  } else {
+    html+=row('N° Servicio', inc?.servic_real || servic);
+  }
   if(bd){
     html+=row('Calle',(bd.calle||'-')+(bd.num_domic?' '+bd.num_domic:''));
     html+=row('Titular',(bd.nombres||'-')+(bd.apell_pater?' '+bd.apell_pater:''));
@@ -1201,7 +1291,9 @@ function renderMap(){
 }
 
 function pulseMarker(servic){
-  markers.forEach(m=>{
+  // Buscar en marcadores de incidentes Y en marcadores de vecinos
+  const allMarkers = [...markers, ...neighborMarkers];
+  allMarkers.forEach(m=>{
     const el=m.getElement(); if(!el)return;
     const inner=el.querySelector('div'); if(!inner)return;
     inner.style.transform=''; inner.style.filter='';
@@ -1220,22 +1312,66 @@ function pulseMarker(servic){
 async function showBDMarker(servic,bd){
   initMapIfNeeded();
   if(bdMarker){map.removeLayer(bdMarker);bdMarker=null;}
-  const mkBD=(lat,lng,label)=>{
-    const canFix=currentRole==='admin'||currentRole==='supervisor';
+
+  const canFix=currentRole==='admin'||currentRole==='supervisor';
+
+  const placeBDMarker=(lat,lng,label)=>{
     const fixBtn=canFix?`<br><button onclick="startFixLocation('${servic}')" style="margin-top:6px;font-size:11px;padding:3px 8px;background:#1f6feb;color:#fff;border:none;border-radius:4px;cursor:pointer">📍 Corregir ubicación</button>`:'';
     bdMarker=L.marker([lat,lng],{icon:mkIconBD()});
     bdMarker._servic=servic;
-    bdMarker.bindPopup(`<b>Serv. ${servic}</b><br><small>${bd?.calle||''} ${bd?.num_domic||''}</small><br><small style="color:#888">${label}</small><br><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>${fixBtn}`);
-    bdMarker.addTo(map); map.setView([lat,lng],17); bdMarker.openPopup();
+    bdMarker.bindPopup(
+      `<b>Serv. ${servic}</b><br><small>${bd?.calle||''} ${bd?.num_domic||''}</small>`+
+      `<br><small style="color:#888">${label}</small>`+
+      (bd?.lat?`<br><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>`:'')+
+      fixBtn
+    );
+    bdMarker.addTo(map);
+    map.setView([lat,lng],17);
+    bdMarker.openPopup();
   };
-  if(bd&&bd.lat&&bd.long){mkBD(bd.lat,bd.long,'Coordenadas GPS');}
-  else if(bd&&bd.calle){
-    const addr=`${bd.calle} ${bd.num_domic||''}, Jujuy, Argentina`;
-    try{const r=await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(addr)}&format=json&limit=1`);const data=await r.json();
-      if(data&&data[0])mkBD(parseFloat(data[0].lat),parseFloat(data[0].lon),'Posición aproximada');
-      else alert('No se pudo geolocalizar: '+addr);
-    }catch{alert('Error de red');}
-  }else{alert('Sin coordenadas ni dirección.');}
+
+  if(bd&&bd.lat&&bd.long){
+    // Tiene GPS exacto
+    placeBDMarker(bd.lat,bd.long,'Coordenadas GPS');
+  } else if(bd&&bd.calle){
+    // Intentar geocodificar la dirección
+    try{
+      const addr=`${bd.calle} ${bd.num_domic||''}, Jujuy, Argentina`;
+      const r=await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(addr)}&format=json&limit=1`);
+      const data=await r.json();
+      if(data&&data[0]){
+        placeBDMarker(parseFloat(data[0].lat),parseFloat(data[0].lon),'Posición aproximada por dirección');
+      } else {
+        // No se pudo geocodificar — igual mostrar marcador en centro del mapa con botón corregir
+        const center=map.getCenter();
+        placeBDMarker(center.lat,center.lng,'Sin ubicación — hacé click en "Corregir" para fijar');
+      }
+    }catch{
+      const center=map.getCenter();
+      placeBDMarker(center.lat,center.lng,'Sin ubicación — hacé click en "Corregir" para fijar');
+    }
+  } else {
+    // Sin dirección ni GPS — mostrar en centro del mapa visible con botón corregir
+    const center=map.getCenter();
+    placeBDMarker(center.lat,center.lng,'Sin datos de ubicación — usá "Corregir" para asignar');
+  }
+
+  // Si admin/supervisor y no tiene GPS, mostrar también el botón corregir en el panel
+  if(canFix && !(bd?.lat&&bd?.long)){
+    setTimeout(()=>{
+      const body=document.getElementById('ip-body');
+      if(!body)return;
+      // Agregar botón corregir arriba del panel si no está ya
+      if(!document.getElementById('fix-from-panel')){
+        const btn=document.createElement('button');
+        btn.id='fix-from-panel';
+        btn.innerHTML='<i class="ti ti-map-pin" style="font-size:12px"></i> Asignar ubicación en el mapa';
+        btn.style.cssText='width:100%;padding:7px;background:#1f6feb;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:5px';
+        btn.onclick=()=>startFixLocation(servic);
+        body.prepend(btn);
+      }
+    },100);
+  }
 }
 
 function copyGMaps(lat, lng, btn) {
