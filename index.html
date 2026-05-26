@@ -329,6 +329,22 @@ input[type=file]{display:none}
           <i class="ti ti-search si-icon"></i>
           <input class="search-input" type="text" id="search-inc" placeholder="Incidente, servicio, calle..." oninput="filterInc()">
         </div>
+        <!-- Filtros de ciudad y orden -->
+        <div id="inc-filters" style="display:none;padding:6px 10px;border-bottom:1px solid #e1e4e8;display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+          <select id="filter-region" onchange="filterInc()" style="flex:1;min-width:100px;font-size:11px;padding:3px 6px;border:1px solid #d0d7de;border-radius:5px;background:#fff;color:#1f2328;outline:none;font-family:inherit">
+            <option value="">Todas las ciudades</option>
+          </select>
+          <select id="filter-sort" onchange="filterInc()" style="flex:1;min-width:90px;font-size:11px;padding:3px 6px;border:1px solid #d0d7de;border-radius:5px;background:#fff;color:#1f2328;outline:none;font-family:inherit">
+            <option value="default">Orden original</option>
+            <option value="inc">Por incidente</option>
+            <option value="hora">Por hora</option>
+            <option value="ciudad">Por ciudad</option>
+            <option value="recon_last">Reconex. al final</option>
+          </select>
+          <label style="font-size:11px;color:#57606a;display:flex;align-items:center;gap:3px;cursor:pointer;white-space:nowrap">
+            <input type="checkbox" id="filter-hide-recon" onchange="filterInc()" style="cursor:pointer"> Ocultar reconex.
+          </label>
+        </div>
         <div class="results-list" id="list-inc">
           <div class="empty-state"><i class="ti ti-file-alert"></i><p>Cargá el archivo de incidentes</p></div>
         </div>
@@ -824,41 +840,64 @@ function applyCol(){
   const cDist  =detectKey(incRows,['DISTRIB','BARRIO']);
   const cRuta  =detectKey(incRows,['RUTA']);
   const cFolio =detectKey(incRows,['FOLIO']);
+  const cRegion=detectKey(incRows,['REGION','SUCURSAL','CIUDAD','LOCALIDAD']);
+
+  // Pre-index BD por nombre para búsqueda rápida
+  const bdByNombre = {};
+  Object.values(bdMap).forEach(r => {
+    if(r.nombres) {
+      const key = r.nombres.toLowerCase().trim();
+      if(!bdByNombre[key]) bdByNombre[key] = [];
+      bdByNombre[key].push(r);
+    }
+  });
 
   incData=incRows.map(row=>{
     const rawServic=row[col];
     const servic=rawServic!=null&&rawServic!==''?String(rawServic).trim():'';
     const bd=servic?bdMap[servic]||null:null;
 
-    // Para reclamos sin servicio: intentar buscar por seta en la BD
+    // Detectar si es reconexión (menor importancia visual)
+    const motivo=cMot?String(row[cMot]||'').trim():'';
+    const isReconexion=/reconex|reconection/i.test(motivo);
+
+    // Para reclamos sin servicio: buscar en orden nombre → ruta/folio → seta
     let bdFallback=null, fallbackType=null;
     if(!bd&&!servic){
-      const seta=cSeta?String(row[cSeta]||'').trim():'';
+      const seta  =cSeta  ?String(row[cSeta]  ||'').trim():'';
       const nombre=cNombre?String(row[cNombre]||'').trim():'';
-      const apell=cApell?String(row[cApell]||'').trim():'';
-      const ruta=cRuta?String(row[cRuta]||'').trim():'';
-      const folio=cFolio?String(row[cFolio]||'').trim():'';
+      const apell =cApell ?String(row[cApell] ||'').trim():'';
+      const ruta  =cRuta  ?String(row[cRuta]  ||'').trim():'';
+      const folio =cFolio ?String(row[cFolio] ||'').trim():'';
 
-      // Buscar por seta (campo seta en BD)
-      if(seta&&seta!=='UNKNOWNSUBSTATIONID'){
-        const match=Object.values(bdMap).find(r=>r.seta===seta);
-        if(match){bdFallback=match; fallbackType='seta:'+seta;}
+      // 1° NOMBRE + APELLIDO
+      if(!bdFallback && nombre) {
+        const q = nombre.toLowerCase();
+        // buscar en índice
+        const directMatch = bdByNombre[q];
+        if(directMatch?.length) { bdFallback=directMatch[0]; fallbackType='nombre'; }
+        else if(apell) {
+          // buscar por apellido en nombres
+          const aq = apell.toLowerCase();
+          const m = Object.values(bdMap).find(r => (r.nombres||'').toLowerCase().includes(aq));
+          if(m) { bdFallback=m; fallbackType='apellido'; }
+        }
       }
-      // Si no, buscar por nombre+apellido
-      if(!bdFallback&&nombre&&apell){
-        const full=(nombre+' '+apell).toLowerCase();
-        const match=Object.values(bdMap).find(r=>{
-          const n=(r.nombres||'').toLowerCase();
-          return n&&(n.includes(nombre.toLowerCase())||n.includes(apell.toLowerCase()));
-        });
-        if(match){bdFallback=match; fallbackType='nombre:'+nombre+' '+apell;}
+
+      // 2° RUTA + FOLIO
+      if(!bdFallback && ruta && folio) {
+        const m = Object.values(bdMap).find(r=>String(r.ruta)===ruta&&String(r.folio)===folio);
+        if(m) { bdFallback=m; fallbackType='ruta/folio'; }
       }
-      // Si no, buscar por ruta+folio
-      if(!bdFallback&&ruta&&folio){
-        const match=Object.values(bdMap).find(r=>String(r.ruta)===ruta&&String(r.folio)===folio);
-        if(match){bdFallback=match; fallbackType='ruta/folio';}
+
+      // 3° SETA (último recurso)
+      if(!bdFallback && seta && seta!=='UNKNOWNSUBSTATIONID') {
+        const m = Object.values(bdMap).find(r=>r.seta===seta);
+        if(m) { bdFallback=m; fallbackType='seta:'+seta; }
       }
     }
+
+    const region = cRegion ? String(row[cRegion]||'').trim() : (bd?.sucursal || bdFallback?.sucursal || '');
 
     return{
       servic: servic || ('SIN_SERV_'+Math.random().toString(36).slice(2,6)),
@@ -866,10 +905,12 @@ function applyCol(){
       bd: bd||bdFallback,
       bdFallback: !!bdFallback,
       fallbackType,
+      isReconexion,
+      region,
       row,
       incField:   cInc   ?String(row[cInc]   ||'').trim():'',
       horaField:  cHora  ?parseHora(row[cHora]):'',
-      motField:   cMot   ?String(row[cMot]   ||'').trim():'',
+      motField:   motivo,
       estadoField:cEstado?String(row[cEstado]||'').trim():'',
       setaField:  cSeta  ?String(row[cSeta]  ||'').trim():'',
       nombreField:(cNombre?String(row[cNombre]||''):'')+(cApell?' '+String(row[cApell]||''):''),
@@ -880,13 +921,20 @@ function applyCol(){
   const sinServ=incData.filter(d=>!d.servic_real).length;
   const conFallback=incData.filter(d=>d.bdFallback).length;
   document.getElementById('col-match').textContent=
-    found+'/'+incData.length+' hallados'+(sinServ?` (${sinServ} sin serv.)`:'')+(conFallback?` (${conFallback} por seta/nombre)`:'');
+    found+'/'+incData.length+' hallados'+(sinServ?` (${sinServ} sin serv.)`:'')+(conFallback?` (${conFallback} por búsqueda)`:'');
   document.getElementById('inc-dot').className='dot ok';
   document.getElementById('stats-sec').style.display='block';
   document.getElementById('st-total').textContent=incData.length;
   document.getElementById('st-found').textContent=found;
   document.getElementById('st-gps').textContent=incData.filter(d=>d.bd&&d.bd.lat&&d.bd.long).length;
   document.getElementById('st-nf').textContent=incData.filter(d=>!d.bd).length;
+
+  // Poblar filtro de ciudades
+  const regions=[...new Set(incData.map(d=>d.region||d.bd?.sucursal||'').filter(Boolean))].sort();
+  const rsel=document.getElementById('filter-region');
+  rsel.innerHTML='<option value="">Todas las ciudades</option>';
+  regions.forEach(r=>{const o=document.createElement('option');o.value=r;o.textContent=r;rsel.appendChild(o);});
+  document.getElementById('inc-filters').style.display='flex';
 
   renderIncList(incData);
   renderMap();
@@ -932,7 +980,13 @@ function renderIncList(data){
   const gmap=buildGroupMap();
   list.innerHTML='';
   data.forEach(item=>{
-    const div=document.createElement('div'); div.className='ri'; div.dataset.servic=item.servic;
+    const div=document.createElement('div');
+    div.className='ri';
+    div.dataset.servic=item.servic;
+    // Reconexiones: fondo gris, texto atenuado
+    if(item.isReconexion){
+      div.style.cssText='opacity:0.55;background:#f6f8fa';
+    }
     const ginfo=gmap[item.servic];
     const isAsig=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
     const ecoEst=getEcoEstado(item.servic);
@@ -944,7 +998,8 @@ function renderIncList(data){
     if(ginfo&&ginfo.count>1&&ginfo.isRep) tags+=` <span class="tag grupo">Grupo ×${ginfo.count}</span>`;
     if(ecoEst==='no_habilitado') tags+=' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>';
     if(ecoEst==='probable') tags+=' <span class="tag addr">⚠️ Prob. eco</span>';
-    if(item.bdFallback) tags+=` <span class="tag addr" title="${item.fallbackType}">📡 Ubicado por ${item.fallbackType?.split(':')[0]||'búsqueda'}</span>`;
+    if(item.bdFallback) tags+=` <span class="tag addr" title="${item.fallbackType}">📡 ${item.fallbackType?.split(':')[0]||'búsqueda'}</span>`;
+    if(item.isReconexion) tags+=' <span class="tag" style="background:#f0f0f0;color:#888">↩ Reconex.</span>';
     const sub=item.bd
       ?((item.bd.calle||'')+(item.bd.num_domic?' '+item.bd.num_domic:''))
       :(item.setaField?'Seta: '+item.setaField:(item.nombreField||'Sin servicio asignado'));
@@ -958,16 +1013,32 @@ function renderIncList(data){
 }
 
 function filterInc(){
-  const q=document.getElementById('search-inc').value.toLowerCase().trim();
-  if(!q){renderIncList(incData);return;}
-  renderIncList(incData.filter(d=>
+  const q         = document.getElementById('search-inc').value.toLowerCase().trim();
+  const region    = document.getElementById('filter-region')?.value || '';
+  const sort      = document.getElementById('filter-sort')?.value || 'default';
+  const hideRecon = document.getElementById('filter-hide-recon')?.checked || false;
+
+  let data = [...incData];
+
+  if(q) data=data.filter(d=>
     d.servic.includes(q)||
     (d.incField&&d.incField.toLowerCase().includes(q))||
     (d.bd&&(d.bd.calle||'').toLowerCase().includes(q))||
-    (d.horaField&&d.horaField.toLowerCase().includes(q))||
+    (d.horaField&&d.horaField.includes(q))||
     (d.motField&&d.motField.toLowerCase().includes(q))||
-    (d.estadoField&&d.estadoField.toLowerCase().includes(q))
-  ));
+    (d.estadoField&&d.estadoField.toLowerCase().includes(q))||
+    (d.setaField&&d.setaField.toLowerCase().includes(q))
+  );
+
+  if(region) data=data.filter(d=>(d.region||d.bd?.sucursal||'')===region);
+  if(hideRecon) data=data.filter(d=>!d.isReconexion);
+
+  if(sort==='inc')         data.sort((a,b)=>(a.incField||'').localeCompare(b.incField||''));
+  else if(sort==='hora')   data.sort((a,b)=>(a.horaField||'').localeCompare(b.horaField||''));
+  else if(sort==='ciudad') data.sort((a,b)=>(a.region||'').localeCompare(b.region||''));
+  else if(sort==='recon_last') data.sort((a,b)=>Number(a.isReconexion)-Number(b.isReconexion));
+
+  renderIncList(data);
 }
 
 async function filterBD(){
@@ -1264,16 +1335,18 @@ function renderMap(){
   toPlot.forEach(item=>{
     const g=gmap[item.servic];
     const isGroup=g&&g.count>1;
-    const isAsig=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
-    if(isAsig)hasAsig=true;
-    const color=isGroup?'#7c3aed':'#0969da';
-    const m=L.marker([item.bd.lat,item.bd.long],{icon:mkIcon(color,isGroup,isAsig)});
+    const isAsigMap=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
+    if(isAsigMap)hasAsig=true;
+    // Reconexiones: marcador gris menos prominente
+    const color=item.isReconexion?'#adb5bd':(isGroup?'#7c3aed':'#0969da');
+    const m=L.marker([item.bd.lat,item.bd.long],{icon:mkIcon(color,isGroup,isAsigMap)});
     m._servic=String(item.servic);
     m.bindPopup(
-      `<b>Serv. ${item.servic}</b>${item.incField?' — INC '+item.incField:''}`+
-      (isGroup?` <b>(×${g.count})</b>`:'')+'<br>'+
+      `<b>Serv. ${item.servic_real||item.servic}</b>${item.incField?' — INC '+item.incField:''}`+
+      (isGroup?` <b>(×${g.count})</b>`:'')+
+      (item.isReconexion?' <span style="color:#888">(Reconex.)</span>':'')+'<br>'+
       `<small>${item.bd.calle||''} ${item.bd.num_domic||''}</small>`+
-      (isAsig?'<br><span style="color:#856404;font-weight:600">⚡ Cuadrilla asignada</span>':'')+
+      (isAsigMap?'<br><span style="color:#856404;font-weight:600">⚡ Cuadrilla asignada</span>':'')+
       `<br><a href="https://www.google.com/maps?q=${item.bd.lat},${item.bd.long}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>`
     );
     m.on('click',()=>selectServic(String(item.servic),false));
