@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Mapa de Incidentes — Jujuy</title>
+<script>
+  // Redirigir automáticamente a mobile.html si es celular o tablet
+  if (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    window.location.replace('/mobile.html');
+  }
+</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <style>
@@ -206,7 +212,8 @@ input[type=file]{display:none}
       <div class="admin-tabs">
         <div class="admin-tab active" onclick="switchAdminTab('users')">👥 Usuarios</div>
         <div class="admin-tab" onclick="switchAdminTab('upload')">📤 Subir BD</div>
-        <div class="admin-tab" onclick="switchAdminTab('sgps')">⚡ Habilitado Eco</div>
+        <div class="admin-tab" onclick="switchAdminTab('sgps')">⚡ Eco</div>
+        <div class="admin-tab" onclick="switchAdminTab('manual')">📋 Inc. s/serv.</div>
       </div>
 
       <!-- USUARIOS -->
@@ -256,6 +263,16 @@ input[type=file]{display:none}
           <span id="sgps-count" style="font-size:11px;color:#8b949e;white-space:nowrap"></span>
         </div>
         <div id="sgps-list" style="max-height:340px;overflow-y:auto"></div>
+      <!-- INC MANUALES -->
+      <div class="admin-pane" id="apane-manual">
+        <p style="font-size:12px;color:#8b949e;margin-bottom:10px;line-height:1.6">
+          Reclamos del archivo Responder que no tienen número de servicio. Asignales un servicio manualmente para que aparezcan en el mapa.
+        </p>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <input type="text" id="manual-search" placeholder="Buscar por incidente, nombre..." oninput="renderManualInc()"
+            style="flex:1;padding:5px 9px;font-size:12px;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#e6edf3;outline:none;font-family:inherit">
+          <span id="manual-count" style="font-size:11px;color:#8b949e;white-space:nowrap;align-self:center"></span>
+        </div>
       </div>
     </div>
   </div>
@@ -319,12 +336,23 @@ input[type=file]{display:none}
 
       <!-- TABS -->
       <div class="tabs" id="main-tabs" style="display:none">
-        <div class="tab active" id="tab-inc" onclick="switchTab('inc')"><i class="ti ti-alert-triangle"></i> Incidentes</div>
-        <div class="tab" id="tab-bd" onclick="switchTab('bd')"><i class="ti ti-database"></i> Buscar BD</div>
+        <div class="tab active" id="tab-bd" onclick="switchTab('bd')"><i class="ti ti-database"></i> Buscar BD</div>
+        <div class="tab" id="tab-inc" onclick="switchTab('inc')"><i class="ti ti-alert-triangle"></i> Incidentes</div>
+      </div>
+
+      <!-- PANE BD (ahora primero y activo) -->
+      <div class="tab-pane active" id="pane-bd">
+        <div class="search-wrap">
+          <i class="ti ti-search si-icon"></i>
+          <input class="search-input" type="text" id="search-bd" placeholder="N° servicio, calle, nombre..." oninput="filterBD()">
+        </div>
+        <div class="results-list" id="list-bd">
+          <div class="empty-state"><i class="ti ti-database"></i><p>Escribí para buscar en la base de datos</p></div>
+        </div>
       </div>
 
       <!-- PANE INCIDENTES -->
-      <div class="tab-pane active" id="pane-inc">
+      <div class="tab-pane" id="pane-inc">
         <div class="search-wrap">
           <i class="ti ti-search si-icon"></i>
           <input class="search-input" type="text" id="search-inc" placeholder="Incidente, servicio, calle..." oninput="filterInc()">
@@ -347,17 +375,6 @@ input[type=file]{display:none}
         </div>
         <div class="results-list" id="list-inc">
           <div class="empty-state"><i class="ti ti-file-alert"></i><p>Cargá el archivo de incidentes</p></div>
-        </div>
-      </div>
-
-      <!-- PANE BD -->
-      <div class="tab-pane" id="pane-bd">
-        <div class="search-wrap">
-          <i class="ti ti-search si-icon"></i>
-          <input class="search-input" type="text" id="search-bd" placeholder="N° servicio, calle, nombre..." oninput="filterBD()">
-        </div>
-        <div class="results-list" id="list-bd">
-          <div class="empty-state"><i class="ti ti-database"></i><p>Escribí para buscar en la base de datos</p></div>
         </div>
       </div>
     </div><!-- /sidebar -->
@@ -551,16 +568,32 @@ async function toggleEco(servic) {
 ═══════════════════════════════════════ */
 async function loadBDFromSupabase() {
   setBDStatus(false, 0, 'Conectando...');
-  let allRows = [], from = 0;
   const PAGE = 1000;
-  while (true) {
-    const { data, error } = await sbClient.from('servicios').select('*').range(from, from + PAGE - 1);
-    if (error || !data || data.length === 0) break;
-    allRows = allRows.concat(data);
-    from += PAGE;
-    setBDStatus(false, allRows.length, 'Cargando... ' + allRows.length.toLocaleString());
-    if (data.length < PAGE) break;
+
+  // Primer request para saber el total
+  const { data: first, error: e0, count } = await sbClient
+    .from('servicios').select('*', { count: 'exact' }).range(0, PAGE - 1);
+  if (e0 || !first) { setBDStatus(false, 0, 'Error de conexión'); return; }
+
+  const total = count || 0;
+  setBDStatus(false, first.length, `Cargando... 0 / ${total.toLocaleString()}`);
+
+  // Calcular lotes restantes y pedirlos todos en paralelo
+  const lotes = [];
+  for (let from = PAGE; from < total; from += PAGE) {
+    lotes.push(sbClient.from('servicios').select('*').range(from, Math.min(from + PAGE - 1, total - 1)));
   }
+
+  // Ejecutar en grupos de 6 paralelos para no sobrecargar
+  const PARALLEL = 6;
+  let allRows = [...first];
+  for (let i = 0; i < lotes.length; i += PARALLEL) {
+    const grupo = lotes.slice(i, i + PARALLEL);
+    const results = await Promise.all(grupo);
+    results.forEach(({ data }) => { if (data) allRows = allRows.concat(data); });
+    setBDStatus(false, allRows.length, `Cargando... ${allRows.length.toLocaleString()} / ${total.toLocaleString()}`);
+  }
+
   if (allRows.length > 0) {
     bdMap = {};
     allRows.forEach(r => { bdMap[String(r.servic)] = r; });
@@ -616,13 +649,112 @@ function openAdmin() {
 function closeAdmin() { document.getElementById('admin-screen').style.display = 'none'; }
 
 function switchAdminTab(t) {
-  document.querySelectorAll('.admin-tab').forEach((el, i) => {
-    const ids = ['users','upload','sgps'];
-    el.classList.toggle('active', ids[i] === t);
-  });
+  const ids = ['users','upload','sgps','manual'];
+  document.querySelectorAll('.admin-tab').forEach((el, i) => el.classList.toggle('active', ids[i] === t));
   document.querySelectorAll('.admin-pane').forEach(el => el.classList.remove('active'));
   document.getElementById('apane-' + t).classList.add('active');
-  if (t === 'sgps') renderSGPS();
+  if (t === 'sgps')   renderSGPS();
+  if (t === 'manual') renderManualInc();
+}
+
+/* ═══════════════════════════════════════
+   INCIDENTES SIN SERVICIO — gestión manual
+   Tabla Supabase: incidentes_manuales
+   { id, incidente, nombre, seta, motivo, hora, servic_asignado, notas, created_at }
+═══════════════════════════════════════ */
+let manualInc = []; // los sin-servicio del archivo cargado
+
+function syncManualIncFromData() {
+  // Tomar los incData sin servic_real del archivo cargado
+  manualInc = incData.filter(d => !d.servic_real);
+}
+
+function renderManualInc() {
+  const q = (document.getElementById('manual-search')?.value || '').toLowerCase().trim();
+  syncManualIncFromData();
+  let items = manualInc;
+  if (q) items = items.filter(d =>
+    (d.incField && d.incField.toLowerCase().includes(q)) ||
+    (d.nombreField && d.nombreField.toLowerCase().includes(q)) ||
+    (d.setaField && d.setaField.toLowerCase().includes(q))
+  );
+  document.getElementById('manual-count').textContent = items.length + ' reclamos';
+  const list = document.getElementById('manual-list');
+  if (!items.length) {
+    list.innerHTML = `<p style="font-size:12px;color:#8b949e;padding:8px 0">
+      ${manualInc.length === 0 ? 'No hay reclamos sin servicio en el archivo cargado' : 'Sin resultados'}
+    </p>`; return;
+  }
+  list.innerHTML = '';
+  items.forEach((item, idx) => {
+    const saved = item._savedServic || '';
+    const div = document.createElement('div');
+    div.style.cssText = 'padding:10px 0;border-bottom:1px solid #21262d';
+    div.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:6px">
+        <div>
+          <span style="font-size:12px;font-weight:600;color:#e6edf3">
+            ${item.incField ? 'INC ' + item.incField : 'Sin N° incidente'}
+          </span>
+          ${item.horaField ? `<span style="font-size:10px;color:#8b949e;margin-left:6px">${item.horaField}</span>` : ''}
+        </div>
+        ${item.setaField ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:#1f3a5a;color:#58a6ff">${item.setaField}</span>` : ''}
+      </div>
+      <div style="font-size:11px;color:#8b949e;margin-bottom:6px">
+        ${item.nombreField?.trim() || 'Sin nombre'}
+        ${item.motField ? ' — ' + item.motField : ''}
+      </div>
+      ${item.bd ? `<div style="font-size:11px;color:#3fb950;margin-bottom:6px">
+        📡 Ubicado automáticamente por ${item.fallbackType} → Serv. ${item.bd.servic}
+      </div>` : ''}
+      <div style="display:flex;gap:6px;align-items:center">
+        <input type="text" placeholder="N° servicio a asignar" value="${saved}"
+          id="manual-input-${idx}"
+          style="flex:1;padding:5px 8px;font-size:12px;border:1px solid #30363d;border-radius:5px;background:#0d1117;color:#e6edf3;outline:none;font-family:inherit">
+        <button onclick="saveManualInc(${idx})"
+          style="padding:5px 10px;background:#238636;border:none;border-radius:5px;color:#fff;font-size:11px;cursor:pointer;font-family:inherit;white-space:nowrap">
+          Guardar
+        </button>
+        ${saved ? `<button onclick="goToManualInc('${saved}')"
+          style="padding:5px 10px;background:#1f6feb;border:none;border-radius:5px;color:#fff;font-size:11px;cursor:pointer;font-family:inherit">
+          Ver →
+        </button>` : ''}
+      </div>`;
+    list.appendChild(div);
+  });
+}
+
+async function saveManualInc(idx) {
+  const item = manualInc[idx];
+  if (!item) return;
+  const inputEl = document.getElementById('manual-input-' + idx);
+  const servic = inputEl?.value.trim();
+  if (!servic) { alert('Ingresá un número de servicio'); return; }
+  // Guardar en Supabase
+  const row = {
+    incidente: item.incField || null,
+    nombre: item.nombreField?.trim() || null,
+    seta: item.setaField || null,
+    motivo: item.motField || null,
+    hora: item.horaField || null,
+    servic_asignado: servic,
+  };
+  const { error } = await sbClient.from('incidentes_manuales').upsert(row, { onConflict: 'incidente' });
+  if (error) { alert('Error: ' + error.message); return; }
+  item._savedServic = servic;
+  // Actualizar el incData también para que aparezca en el mapa
+  item.servic_real = servic;
+  item.servic = servic;
+  item.bd = bdMap[servic] || item.bd;
+  renderManualInc();
+  // Refrescar lista de incidentes
+  renderIncList(incData);
+}
+
+function goToManualInc(servic) {
+  closeAdmin();
+  selectServic(servic, false);
+  switchTab('bd');
 }
 
 async function loadUsersList() {
@@ -716,10 +848,6 @@ async function uploadBDAdmin(input) {
       const wb=XLSX.read(e.target.result,{type:'array'});
       const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:true,defval:''});
       addLog(`✅ ${rows.length.toLocaleString()} filas`); pgfill.style.width='15%';
-      addLog('🗑️ Limpiando tabla...');
-      const {error:delErr}=await sbClient.from('servicios').delete().neq('servic','__never__');
-      if(delErr) addLog('⚠️ '+delErr.message);
-      pgfill.style.width='30%';
       addLog('🔄 Normalizando...');
       function parseCoord(val,isLat){
         if(val===''||val==null)return null;
@@ -749,18 +877,19 @@ async function uploadBDAdmin(input) {
           long:parseCoord(r['longitud']??r['long']??r['lon'],false),
         };
       }).filter(Boolean);
-      const conGPS=normalized.filter(r=>r.lat&&r.long).length;
       addLog(`📊 ${normalized.length.toLocaleString()} servicios — ${conGPS.toLocaleString()} con GPS`);
-      const BATCH=500; let inserted=0;
+      addLog('⬆️ Subiendo con upsert (agrega nuevos, actualiza existentes)...');
+      const BATCH=500; let done=0, nuevos=0;
       for(let i=0;i<normalized.length;i+=BATCH){
         const batch=normalized.slice(i,i+BATCH);
-        const{error:insErr}=await sbClient.from('servicios').insert(batch);
-        if(insErr){addLog('❌ Lote '+(i/BATCH+1)+': '+insErr.message);break;}
-        inserted+=batch.length;
-        pgfill.style.width=(30+Math.round((inserted/normalized.length)*65))+'%';
-        addLog(`📥 ${inserted.toLocaleString()} / ${normalized.length.toLocaleString()}`);
+        const{error:upErr}=await sbClient.from('servicios').upsert(batch,{onConflict:'servic'});
+        if(upErr){addLog('❌ Lote '+(Math.floor(i/BATCH)+1)+': '+upErr.message);break;}
+        done+=batch.length;
+        pgfill.style.width=(30+Math.round((done/normalized.length)*65))+'%';
+        addLog(`📥 ${done.toLocaleString()} / ${normalized.length.toLocaleString()}`);
       }
-      pgfill.style.width='100%'; addLog('🎉 ¡Completado!');
+      pgfill.style.width='100%';
+      addLog(`🎉 ¡Completado! ${done.toLocaleString()} servicios actualizados/agregados.`);
       await loadBDFromSupabase();
       setTimeout(()=>{document.getElementById('upload-pgbar').style.display='none';},1500);
     }catch(err){addLog('❌ '+err.message);}
