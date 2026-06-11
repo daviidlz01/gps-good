@@ -43,11 +43,30 @@ html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,sans-s
 .sr-tag.eco-no{background:#ffebe9;color:#cf222e}
 .sr-tag.eco-prob{background:#fff8c5;color:#9a6700}
 
-/* ── PANEL INFERIOR (drawer) ── */
-#panel{position:fixed;left:0;right:0;bottom:0;z-index:200;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.18);transform:translateY(100%);transition:transform .3s cubic-bezier(.4,0,.2,1);max-height:85vh;display:flex;flex-direction:column}
-#panel.open{transform:translateY(0)}
-.panel-handle{width:40px;height:4px;background:#d0d7de;border-radius:99px;margin:10px auto 0;flex-shrink:0}
-.panel-header{padding:12px 16px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #e1e4e8;flex-shrink:0}
+/* ── PANEL INFERIOR — 3 estados: cerrado / peek / abierto ── */
+#panel{
+  position:fixed;left:0;right:0;bottom:0;z-index:200;
+  background:#fff;border-radius:18px 18px 0 0;
+  box-shadow:0 -4px 24px rgba(0,0,0,.18);
+  transform:translateY(100%);
+  transition:transform .3s cubic-bezier(.4,0,.2,1);
+  max-height:88vh;display:flex;flex-direction:column;
+  touch-action:none; /* evita scroll de página durante drag */
+}
+#panel.peek { transform:translateY(calc(100% - 72px)); }
+#panel.open { transform:translateY(0); }
+#panel-drag-zone{
+  padding:10px 16px 8px;cursor:grab;flex-shrink:0;
+  display:flex;flex-direction:column;align-items:center;gap:6px;
+  /* zona amplia para que sea fácil tocar en celular */
+  min-height:56px;justify-content:center;
+}
+#panel-drag-zone:active{cursor:grabbing}
+.panel-handle{width:44px;height:5px;background:#d0d7de;border-radius:99px}
+.panel-peek-row{display:flex;align-items:center;gap:8px;width:100%}
+.panel-peek-title{font-size:14px;font-weight:700;color:#1f2328;flex:1}
+.panel-peek-hint{font-size:11px;color:#adb5bd}
+.panel-header{padding:0 16px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #e1e4e8;flex-shrink:0}
 .panel-title{font-size:15px;font-weight:700;color:#1f2328;flex:1}
 .panel-close{font-size:20px;color:#57606a;background:none;border:none;padding:4px;cursor:pointer}
 .panel-body{overflow-y:auto;flex:1;padding:14px 16px;padding-bottom:env(safe-area-inset-bottom,16px)}
@@ -147,12 +166,19 @@ html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,sans-s
 
 <!-- PANEL DRAWER -->
 <div id="panel">
-  <div class="panel-handle"></div>
-  <div class="panel-header">
-    <i class="ti ti-map-pin" style="font-size:18px;color:#0969da" aria-hidden="true"></i>
-    <span class="panel-title" id="panel-title">Servicio</span>
-    <button class="panel-close" onclick="closePanel()"><i class="ti ti-x" aria-hidden="true"></i></button>
+  <!-- Zona de drag — siempre visible en peek, arrastrá para abrir/cerrar -->
+  <div id="panel-drag-zone">
+    <div class="panel-handle"></div>
+    <div class="panel-peek-row">
+      <i class="ti ti-map-pin" style="font-size:16px;color:#0969da" aria-hidden="true"></i>
+      <span class="panel-peek-title" id="panel-peek-title">Servicio</span>
+      <span class="panel-peek-hint">↑ deslizá para ver</span>
+      <button class="panel-close" onclick="closePanel()" style="margin-left:4px">
+        <i class="ti ti-x" aria-hidden="true"></i>
+      </button>
+    </div>
   </div>
+  <!-- Contenido — solo visible cuando está abierto -->
   <div class="panel-body" id="panel-body"></div>
 </div>
 
@@ -370,17 +396,75 @@ function selectServic(servic) {
 }
 
 /* ═══ PANEL ═══ */
-function openPanel() {
-  document.getElementById('panel').classList.add('open');
+/* ═══ PANEL — 3 estados con drag ═══
+   cerrado → peek (header visible, mapa usable) → abierto (contenido completo)
+*/
+let panelState = 'closed'; // 'closed' | 'peek' | 'open'
+let dragStartY = 0, dragStartState = 'closed', isDragging = false;
+
+function setPanelState(state) {
+  const panel = document.getElementById('panel');
+  panel.classList.remove('peek', 'open');
+  if (state === 'peek') panel.classList.add('peek');
+  if (state === 'open') panel.classList.add('open');
+  panelState = state;
+  // Hint cambia según estado
+  document.querySelector('.panel-peek-hint').textContent =
+    state === 'open' ? '↓ deslizá para ver mapa' : '↑ deslizá para ver info';
+  // Habilitar scroll del body solo cuando está abierto
+  document.getElementById('panel-body').style.overflowY = state === 'open' ? 'auto' : 'hidden';
 }
+
+function openPanel() { setPanelState('peek'); }
+
 function closePanel() {
-  document.getElementById('panel').classList.remove('open');
+  setPanelState('closed');
   if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; }
   currentServic = null;
 }
 
+// Drag en la zona de handle
+(function initPanelDrag() {
+  const zone = document.getElementById('panel-drag-zone');
+
+  function onStart(e) {
+    isDragging = true;
+    dragStartY = (e.touches ? e.touches[0].clientY : e.clientY);
+    dragStartState = panelState;
+    document.getElementById('panel').style.transition = 'none';
+  }
+  function onEnd(e) {
+    if (!isDragging) return;
+    isDragging = false;
+    document.getElementById('panel').style.transition = '';
+    document.getElementById('panel').style.transform = '';
+    const endY = (e.changedTouches ? e.changedTouches[0].clientY : e.clientY);
+    const dy = endY - dragStartY;
+    // Swipe hacia arriba (dy negativo) → abrir; hacia abajo (dy positivo) → cerrar/peek
+    if (dragStartState === 'peek') {
+      if (dy < -40) setPanelState('open');
+      else if (dy > 40) closePanel();
+      // dy pequeño → quedarse donde está
+    } else if (dragStartState === 'open') {
+      if (dy > 60) setPanelState('peek');
+    } else {
+      if (dy < -40) setPanelState('peek');
+    }
+  }
+
+  zone.addEventListener('touchstart', onStart, { passive: true });
+  zone.addEventListener('touchend',   onEnd,   { passive: true });
+  zone.addEventListener('click', () => {
+    // Tap simple en el handle: toggle peek ↔ open
+    if (!isDragging) {
+      if (panelState === 'peek') setPanelState('open');
+      else if (panelState === 'open') setPanelState('peek');
+    }
+  });
+})();
+
 function renderPanel(servic, bd) {
-  document.getElementById('panel-title').textContent = 'Serv. ' + servic;
+  document.getElementById('panel-peek-title').textContent = 'Serv. ' + servic;
   const eco = getEco(servic);
   const hasGPS = bd && bd.lat && bd.long;
   const { prev, next } = getNeighbors(servic);
