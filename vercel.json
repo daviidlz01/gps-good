@@ -3,8 +3,7 @@
     { "source": "/mobile", "destination": "/mobile.html" },
     { "source": "/mobile.html", "destination": "/mobile.html" },
     { "source": "/", "destination": "/index.html" }
-  ]
-},
+  ],
   "headers": [
     {
       "source": "/(.*)",
