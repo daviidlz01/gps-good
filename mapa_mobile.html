@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Servicios — Jujuy</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@2.44.0/tabler-icons.min.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;background:#000}
+
+/* ── MAPA BASE ── */
+#map{position:fixed;inset:0;z-index:0}
+
+/* ── TOPBAR ── */
+#topbar{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(255,255,255,0.96);backdrop-filter:blur(8px);border-bottom:1px solid #e1e4e8;padding:10px 14px 8px;display:flex;align-items:center;gap:10px}
+#topbar i{font-size:20px;color:#0969da;flex-shrink:0}
+#topbar-title{font-size:15px;font-weight:700;color:#1f2328;flex:1}
+#bd-badge{font-size:10px;padding:3px 8px;border-radius:99px;background:#ddf4ff;color:#0969da;border:1px solid #b6daff;white-space:nowrap}
+
+/* ── SEARCH BAR ── */
+#searchbar{position:fixed;top:58px;left:0;right:0;z-index:100;padding:8px 12px;background:rgba(255,255,255,0.96);backdrop-filter:blur(8px);border-bottom:1px solid #e1e4e8}
+.sb-wrap{position:relative;display:flex;align-items:center;gap:8px}
+#search-input{flex:1;padding:9px 12px 9px 36px;font-size:14px;border:1.5px solid #d0d7de;border-radius:10px;background:#f6f8fa;color:#1f2328;outline:none;font-family:inherit}
+#search-input:focus{border-color:#0969da;background:#fff}
+.sb-icon{position:absolute;left:10px;font-size:16px;color:#57606a;pointer-events:none}
+#btn-clear{display:none;font-size:18px;color:#57606a;background:none;border:none;padding:4px;cursor:pointer;flex-shrink:0}
+#search-results{background:#fff;border:1px solid #e1e4e8;border-radius:10px;margin-top:6px;max-height:45vh;overflow-y:auto;display:none;box-shadow:0 4px 16px rgba(0,0,0,.12)}
+.sr-item{padding:11px 14px;border-bottom:1px solid #f3f4f6;cursor:pointer;display:flex;align-items:center;gap:10px}
+.sr-item:last-child{border-bottom:none}
+.sr-item:active{background:#f0f6ff}
+.sr-icon{width:32px;height:32px;border-radius:50%;background:#ddf4ff;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:14px;color:#0969da}
+.sr-icon.nogps{background:#fff8c5;color:#9a6700}
+.sr-info{flex:1;min-width:0}
+.sr-servic{font-size:13px;font-weight:600;color:#1f2328}
+.sr-addr{font-size:12px;color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
+.sr-tags{display:flex;gap:4px;margin-top:3px;flex-wrap:wrap}
+.sr-tag{font-size:10px;padding:1px 6px;border-radius:99px;font-weight:500}
+.sr-tag.gps{background:#dafbe1;color:#1a7f37}
+.sr-tag.nogps{background:#fff8c5;color:#9a6700}
+.sr-tag.eco-si{background:#dafbe1;color:#1a7f37}
+.sr-tag.eco-no{background:#ffebe9;color:#cf222e}
+.sr-tag.eco-prob{background:#fff8c5;color:#9a6700}
+
+/* ── PANEL INFERIOR (drawer) ── */
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:200;background:#fff;border-radius:18px 18px 0 0;box-shadow:0 -4px 24px rgba(0,0,0,.18);transform:translateY(100%);transition:transform .3s cubic-bezier(.4,0,.2,1);max-height:85vh;display:flex;flex-direction:column}
+#panel.open{transform:translateY(0)}
+.panel-handle{width:40px;height:4px;background:#d0d7de;border-radius:99px;margin:10px auto 0;flex-shrink:0}
+.panel-header{padding:12px 16px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #e1e4e8;flex-shrink:0}
+.panel-title{font-size:15px;font-weight:700;color:#1f2328;flex:1}
+.panel-close{font-size:20px;color:#57606a;background:none;border:none;padding:4px;cursor:pointer}
+.panel-body{overflow-y:auto;flex:1;padding:14px 16px;padding-bottom:env(safe-area-inset-bottom,16px)}
+.p-section{margin-bottom:14px}
+.p-section-title{font-size:10px;font-weight:700;color:#57606a;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px}
+.p-row{display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid #f3f4f6}
+.p-row:last-child{border-bottom:none}
+.p-lbl{font-size:12px;color:#57606a}
+.p-val{font-size:12px;font-weight:600;color:#1f2328;text-align:right;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Botones de acción */
+.action-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.action-btn{padding:11px 8px;border-radius:10px;border:1.5px solid #d0d7de;background:#f6f8fa;font-size:12px;font-weight:600;color:#1f2328;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:6px;transition:background .1s}
+.action-btn:active{background:#e6f0fb}
+.action-btn.primary{background:#0969da;color:#fff;border-color:#0969da}
+.action-btn.primary:active{background:#0860ca}
+.action-btn.danger{background:#ffebe9;color:#cf222e;border-color:#ffc1ba}
+.action-btn.success{background:#dafbe1;color:#1a7f37;border-color:#a8e6bf}
+.action-btn.warn{background:#fff8c5;color:#9a6700;border-color:#f5d77e}
+
+/* Eco selector */
+.eco-row{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;border:1.5px solid #d0d7de;margin-bottom:8px}
+.eco-label{font-size:13px;font-weight:600}
+.eco-toggle{display:flex;gap:6px}
+.eco-btn{padding:6px 12px;border-radius:8px;border:1.5px solid #d0d7de;background:#f6f8fa;font-size:11px;font-weight:600;cursor:pointer;font-family:inherit;transition:all .15s}
+.eco-btn.active-hab{background:#dafbe1;color:#1a7f37;border-color:#a8e6bf}
+.eco-btn.active-no{background:#ffebe9;color:#cf222e;border-color:#ffc1ba}
+
+/* Vecinos */
+.nb-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;border:1.5px solid #e1e4e8;margin-bottom:6px;cursor:pointer;transition:background .1s}
+.nb-card:active{background:#f0f6ff}
+.nb-dir-badge{width:34px;height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0}
+.nb-dir-badge.ant{background:#fff8c5;color:#9a6700}
+.nb-dir-badge.sig{background:#dafbe1;color:#1a7f37}
+.nb-info{flex:1;min-width:0}
+.nb-servic{font-size:13px;font-weight:600;color:#1f2328}
+.nb-addr{font-size:11px;color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nb-gps{font-size:18px;flex-shrink:0}
+
+/* Fix location overlay */
+#fix-overlay{position:fixed;inset:0;z-index:300;pointer-events:none;display:none}
+#fix-overlay.active{pointer-events:all}
+#fix-crosshair{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;pointer-events:none}
+#fix-crosshair::before,#fix-crosshair::after{content:'';position:absolute;background:#ef4444}
+#fix-crosshair::before{width:2px;height:100%;left:50%;transform:translateX(-50%)}
+#fix-crosshair::after{height:2px;width:100%;top:50%;transform:translateY(-50%)}
+#fix-banner{position:absolute;top:0;left:0;right:0;background:#ef4444;color:#fff;padding:14px 16px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:space-between}
+#fix-confirm{position:absolute;bottom:env(safe-area-inset-bottom,20px);left:16px;right:16px;display:flex;gap:8px}
+#fix-confirm button{flex:1;padding:14px;border-radius:12px;border:none;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer}
+#btn-fix-ok{background:#1a7f37;color:#fff}
+#btn-fix-cancel{background:#fff;color:#57606a;border:1.5px solid #d0d7de !important}
+
+/* Loading spinner */
+#loading{position:fixed;inset:0;z-index:500;background:rgba(0,0,0,.5);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#fff;font-size:14px;font-weight:600}
+.spinner{width:36px;height:36px;border:3px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── FAB (buscar mi ubicación) ── */
+#fab-location{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);z-index:150;width:48px;height:48px;border-radius:50%;background:#fff;border:1.5px solid #d0d7de;box-shadow:0 2px 12px rgba(0,0,0,.18);display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:22px;color:#0969da;transition:transform .15s}
+#fab-location:active{transform:scale(.92)}
+
+/* Toast */
+#toast{position:fixed;bottom:80px;left:50%;transform:translateX(-50%) translateY(20px);z-index:400;background:#1f2328;color:#fff;padding:10px 18px;border-radius:99px;font-size:13px;font-weight:500;opacity:0;transition:all .25s;white-space:nowrap;pointer-events:none}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+/* Safe area bottom padding for panel */
+.panel-body{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <span id="loading-text">Cargando servicios...</span>
+</div>
+
+<!-- MAPA -->
+<div id="map"></div>
+
+<!-- TOPBAR -->
+<div id="topbar">
+  <i class="ti ti-bolt" aria-hidden="true"></i>
+  <span id="topbar-title">Servicios Jujuy</span>
+  <span id="bd-badge">Cargando...</span>
+</div>
+
+<!-- BUSCADOR -->
+<div id="searchbar">
+  <div class="sb-wrap">
+    <i class="ti ti-search sb-icon" aria-hidden="true"></i>
+    <input type="search" id="search-input" placeholder="N° servicio, calle, nombre..." autocomplete="off"
+      oninput="onSearch()" onfocus="showResults()">
+    <button id="btn-clear" onclick="clearSearch()"><i class="ti ti-x" aria-hidden="true"></i></button>
+  </div>
+  <div id="search-results"></div>
+</div>
+
+<!-- PANEL DRAWER -->
+<div id="panel">
+  <div class="panel-handle"></div>
+  <div class="panel-header">
+    <i class="ti ti-map-pin" style="font-size:18px;color:#0969da" aria-hidden="true"></i>
+    <span class="panel-title" id="panel-title">Servicio</span>
+    <button class="panel-close" onclick="closePanel()"><i class="ti ti-x" aria-hidden="true"></i></button>
+  </div>
+  <div class="panel-body" id="panel-body"></div>
+</div>
+
+<!-- FIX LOCATION OVERLAY -->
+<div id="fix-overlay">
+  <div id="fix-banner">
+    <span>📍 Tocá el punto exacto en el mapa</span>
+    <span style="font-size:11px;opacity:.8" id="fix-coords-live"></span>
+  </div>
+  <div id="fix-crosshair"></div>
+  <div id="fix-confirm">
+    <button id="btn-fix-cancel" onclick="stopFix()">Cancelar</button>
+    <button id="btn-fix-ok" onclick="confirmFix()">✓ Confirmar ubicación</button>
+  </div>
+</div>
+
+<!-- FAB -->
+<div id="fab-location" onclick="goToMyLocation()" title="Mi ubicación">
+  <i class="ti ti-current-location" aria-hidden="true"></i>
+</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPA_URL = 'https://yhawsfbtmyopffaphcdc.supabase.co';
+const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InloYXdzZmJ0bXlvcGZmYXBoY2RjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MzI3MDUsImV4cCI6MjA5NDIwODcwNX0.yjUW6ZFe9KGqM5-3toXfQEGXKPSNb185yzcEJeF_Tzo';
+
+let sb, bdMap = {}, ecoMap = {}, rutaIndex = {};
+let map, activeMarker = null, fixServic = null, searchTimer = null;
+let currentServic = null;
+
+/* ═══ INIT ═══ */
+async function init() {
+  sb = window.supabase.createClient(SUPA_URL, SUPA_KEY);
+  initMap();
+  await Promise.all([loadBD(), loadEco()]);
+  document.getElementById('loading').style.display = 'none';
+}
+
+function initMap() {
+  map = L.map('map', { zoomControl: false, attributionControl: false }).setView([-24.23, -65.25], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  L.control.zoom({ position: 'bottomright' }).addTo(map);
+  map.on('click', onMapClick);
+  map.on('move', updateFixCoords);
+}
+
+/* ═══ BD LOADING (paralelo) ═══ */
+async function loadBD() {
+  const PAGE = 1000;
+  const { data: first, count } = await sb.from('servicios').select('*', { count: 'exact' }).range(0, PAGE - 1);
+  if (!first) return;
+
+  let all = [...first];
+  setLoading(`Cargando... ${all.length.toLocaleString()} / ${(count||0).toLocaleString()}`);
+
+  const lotes = [];
+  for (let f = PAGE; f < (count || 0); f += PAGE)
+    lotes.push(sb.from('servicios').select('*').range(f, f + PAGE - 1));
+
+  for (let i = 0; i < lotes.length; i += 6) {
+    const res = await Promise.all(lotes.slice(i, i + 6));
+    res.forEach(({ data }) => { if (data) all = all.concat(data); });
+    setLoading(`Cargando... ${all.length.toLocaleString()} / ${(count||0).toLocaleString()}`);
+  }
+
+  bdMap = {};
+  all.forEach(r => { bdMap[String(r.servic)] = r; });
+  buildRutaIndex();
+
+  const total = Object.keys(bdMap).length;
+  document.getElementById('bd-badge').textContent = total.toLocaleString() + ' servicios';
+  document.getElementById('topbar-title').textContent = 'Servicios Jujuy';
+}
+
+function setLoading(txt) {
+  document.getElementById('loading-text').textContent = txt;
+}
+
+async function loadEco() {
+  const { data } = await sb.from('eco_servicios').select('servic, estado');
+  ecoMap = {};
+  (data || []).forEach(r => { ecoMap[String(r.servic)] = r.estado; });
+}
+
+function getEco(servic) { return ecoMap[String(servic)] || 'habilitado'; }
+
+async function setEco(servic, estado) {
+  if (estado === 'habilitado') {
+    await sb.from('eco_servicios').delete().eq('servic', servic);
+    delete ecoMap[String(servic)];
+  } else {
+    await sb.from('eco_servicios').upsert({ servic, estado });
+    ecoMap[String(servic)] = estado;
+  }
+}
+
+/* ═══ RUTA INDEX ═══ */
+function buildRutaIndex() {
+  rutaIndex = {};
+  Object.values(bdMap).forEach(r => {
+    if (!r.ruta || r.folio == null) return;
+    const k = String(r.ruta);
+    if (!rutaIndex[k]) rutaIndex[k] = [];
+    rutaIndex[k].push({ folio: Number(r.folio), servic: String(r.servic) });
+  });
+  Object.keys(rutaIndex).forEach(k => rutaIndex[k].sort((a, b) => a.folio - b.folio));
+}
+
+function getNeighbors(servic, n = 5) {
+  const bd = bdMap[servic];
+  if (!bd || !bd.ruta || bd.folio == null) return { prev: [], next: [] };
+  const list = rutaIndex[String(bd.ruta)] || [];
+  const idx = list.findIndex(x => x.servic === servic);
+  if (idx === -1) return { prev: [], next: [] };
+  const prev = list.slice(Math.max(0, idx - n), idx).reverse()
+    .map(x => ({ ...bdMap[x.servic], _delta: Number(bd.folio) - x.folio }));
+  const next = list.slice(idx + 1, idx + 1 + n)
+    .map(x => ({ ...bdMap[x.servic], _delta: x.folio - Number(bd.folio) }));
+  return { prev, next };
+}
+
+/* ═══ BÚSQUEDA ═══ */
+let searchDebounce = null;
+function onSearch() {
+  const q = document.getElementById('search-input').value.trim();
+  document.getElementById('btn-clear').style.display = q ? 'block' : 'none';
+  clearTimeout(searchDebounce);
+  if (!q) { hideResults(); return; }
+  searchDebounce = setTimeout(() => doSearch(q), 250);
+}
+
+function doSearch(q) {
+  const ql = q.toLowerCase();
+  const results = Object.values(bdMap).filter(r =>
+    String(r.servic).includes(q) ||
+    (r.calle && r.calle.toLowerCase().includes(ql)) ||
+    (r.nombres && r.nombres.toLowerCase().includes(ql)) ||
+    (r.num_domic && String(r.num_domic).includes(q))
+  ).slice(0, 30);
+
+  const box = document.getElementById('search-results');
+  if (!results.length) {
+    box.innerHTML = '<div style="padding:14px;font-size:13px;color:#57606a;text-align:center">Sin resultados</div>';
+    box.style.display = 'block'; return;
+  }
+  box.innerHTML = '';
+  results.forEach(r => {
+    const eco = getEco(String(r.servic));
+    const hasGPS = r.lat && r.long;
+    const div = document.createElement('div');
+    div.className = 'sr-item';
+    div.innerHTML = `
+      <div class="sr-icon ${hasGPS ? '' : 'nogps'}">
+        <i class="ti ti-${hasGPS ? 'map-pin' : 'map-pin-off'}" aria-hidden="true"></i>
+      </div>
+      <div class="sr-info">
+        <div class="sr-servic">Servicio ${r.servic}</div>
+        <div class="sr-addr">${r.calle || ''} ${r.num_domic || ''} — ${r.nombres || ''}</div>
+        <div class="sr-tags">
+          <span class="sr-tag ${hasGPS ? 'gps' : 'nogps'}">${hasGPS ? '📍 GPS' : '📍 Sin GPS'}</span>
+          ${eco === 'no_habilitado' ? '<span class="sr-tag eco-no">✕ No eco</span>' :
+            eco === 'probable' ? '<span class="sr-tag eco-prob">⚠️ Prob. eco</span>' :
+            '<span class="sr-tag eco-si">⚡ Eco</span>'}
+        </div>
+      </div>`;
+    div.addEventListener('click', () => { selectServic(String(r.servic)); hideResults(); });
+    box.appendChild(div);
+  });
+  box.style.display = 'block';
+}
+
+function showResults() {
+  const q = document.getElementById('search-input').value.trim();
+  if (q) doSearch(q);
+}
+function hideResults() {
+  document.getElementById('search-results').style.display = 'none';
+}
+function clearSearch() {
+  document.getElementById('search-input').value = '';
+  document.getElementById('btn-clear').style.display = 'none';
+  hideResults();
+}
+
+/* ═══ SELECCIONAR SERVICIO ═══ */
+function selectServic(servic) {
+  currentServic = servic;
+  const bd = bdMap[servic];
+  if (!bd) return;
+
+  // Limpiar marcador anterior
+  if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; }
+
+  const hasGPS = bd.lat && bd.long;
+  if (hasGPS) {
+    const icon = L.divIcon({
+      className: '',
+      html: `<div style="width:20px;height:20px;border-radius:50%;background:#0969da;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,.4)"></div>`,
+      iconAnchor: [10, 10]
+    });
+    activeMarker = L.marker([bd.lat, bd.long], { icon }).addTo(map);
+    map.setView([bd.lat, bd.long], 17);
+  }
+
+  renderPanel(servic, bd);
+  openPanel();
+}
+
+/* ═══ PANEL ═══ */
+function openPanel() {
+  document.getElementById('panel').classList.add('open');
+}
+function closePanel() {
+  document.getElementById('panel').classList.remove('open');
+  if (activeMarker) { map.removeLayer(activeMarker); activeMarker = null; }
+  currentServic = null;
+}
+
+function renderPanel(servic, bd) {
+  document.getElementById('panel-title').textContent = 'Serv. ' + servic;
+  const eco = getEco(servic);
+  const hasGPS = bd && bd.lat && bd.long;
+  const { prev, next } = getNeighbors(servic);
+
+  const ecoColors = { habilitado: '#1a7f37', no_habilitado: '#cf222e', probable: '#9a6700' };
+  const ecoLabels = { habilitado: '⚡ Habilitado', no_habilitado: '✕ No habilitado', probable: '⚠️ Probable' };
+
+  let html = '';
+
+  // ── Datos del servicio ──
+  html += `<div class="p-section">
+    <div class="p-section-title">Datos del servicio</div>`;
+  if (bd.calle)     html += prow('Dirección', (bd.calle || '') + (bd.num_domic ? ' ' + bd.num_domic : ''));
+  if (bd.nombres)   html += prow('Titular', bd.nombres + (bd.apell_pater ? ' ' + bd.apell_pater : ''));
+  if (bd.tarifa)    html += prow('Tarifa', bd.tarifa);
+  if (bd.seta)      html += prow('Seta', bd.seta);
+  if (bd.ruta)      html += prow('Ruta / Folio', 'R.' + bd.ruta + (bd.folio ? ' — F.' + bd.folio : ''));
+  html += prow('Ubicación', hasGPS ? '📍 GPS exacto' : '📍 Sin coordenadas');
+  html += '</div>';
+
+  // ── Acciones ──
+  html += `<div class="p-section">
+    <div class="p-section-title">Acciones</div>
+    <div class="action-grid">`;
+  if (hasGPS) {
+    html += `<button class="action-btn primary" onclick="copyGMaps(${bd.lat},${bd.long})">
+      <i class="ti ti-copy" style="font-size:15px"></i> Copiar link
+    </button>
+    <button class="action-btn" onclick="openGMaps(${bd.lat},${bd.long})">
+      <i class="ti ti-map-2" style="font-size:15px"></i> Google Maps
+    </button>`;
+  }
+  html += `<button class="action-btn ${hasGPS ? 'warn' : 'primary'}" onclick="startFix('${servic}')">
+    <i class="ti ti-map-pin-question" style="font-size:15px"></i> ${hasGPS ? 'Corregir GPS' : 'Asignar GPS'}
+  </button>`;
+  html += `</div></div>`;
+
+  // ── Eco ──
+  html += `<div class="p-section">
+    <div class="p-section-title">Estado Eco</div>
+    <div class="eco-row">
+      <span class="eco-label" style="color:${ecoColors[eco]}">${ecoLabels[eco]}</span>
+      <div class="eco-toggle">
+        <button class="eco-btn ${eco==='habilitado'?'active-hab':''}" onclick="changeEco('${servic}','habilitado')">Hab.</button>
+        <button class="eco-btn ${eco==='no_habilitado'?'active-no':''}" onclick="changeEco('${servic}','no_habilitado')">No hab.</button>
+      </div>
+    </div>
+  </div>`;
+
+  // ── Vecinos ──
+  if (prev.length || next.length) {
+    html += `<div class="p-section">
+      <div class="p-section-title">Vecinos en ruta ${bd.ruta}</div>`;
+    prev.forEach(nb => {
+      html += nbCard(nb, 'ant', '▲');
+    });
+    html += `<div style="text-align:center;font-size:11px;color:#0969da;font-weight:700;padding:6px 0;border-top:1px dashed #e1e4e8;border-bottom:1px dashed #e1e4e8;margin:4px 0">→ Serv. ${servic} (actual)</div>`;
+    next.forEach(nb => {
+      html += nbCard(nb, 'sig', '▼');
+    });
+    html += '</div>';
+  }
+
+  document.getElementById('panel-body').innerHTML = html;
+}
+
+function prow(lbl, val) {
+  return `<div class="p-row"><span class="p-lbl">${lbl}</span><span class="p-val" title="${val}">${val}</span></div>`;
+}
+function nbCard(nb, dir, arrow) {
+  const hasGPS = nb.lat && nb.long;
+  return `<div class="nb-card" onclick="selectServic('${nb.servic}')">
+    <div class="nb-dir-badge ${dir}">${arrow}${nb._delta}</div>
+    <div class="nb-info">
+      <div class="nb-servic">Serv. ${nb.servic}</div>
+      <div class="nb-addr">${(nb.calle||'')+' '+(nb.num_domic||'')}</div>
+    </div>
+    <span class="nb-gps">${hasGPS ? '📍' : ''}</span>
+  </div>`;
+}
+
+async function changeEco(servic, estado) {
+  await setEco(servic, estado);
+  // Si se marca no habilitado, poner probable a vecinos cercanos
+  if (estado === 'no_habilitado') {
+    const { prev, next } = getNeighbors(servic, 2);
+    for (const nb of [...prev, ...next]) {
+      if (nb._delta <= 300 && getEco(String(nb.servic)) === 'habilitado') {
+        await setEco(String(nb.servic), 'probable');
+      }
+    }
+  }
+  showToast(estado === 'habilitado' ? '✓ Marcado como habilitado' : '✓ Marcado como no habilitado');
+  renderPanel(servic, bdMap[servic]);
+}
+
+/* ═══ GPS ACTIONS ═══ */
+function copyGMaps(lat, lng) {
+  const link = `https://www.google.com/maps?q=${lat},${lng}`;
+  navigator.clipboard.writeText(link)
+    .then(() => showToast('✓ Link copiado'))
+    .catch(() => { prompt('Copiá el link:', link); });
+}
+function openGMaps(lat, lng) {
+  window.open(`https://www.google.com/maps?q=${lat},${lng}`, '_blank');
+}
+
+function goToMyLocation() {
+  if (!navigator.geolocation) { showToast('GPS no disponible'); return; }
+  navigator.geolocation.getCurrentPosition(pos => {
+    map.setView([pos.coords.latitude, pos.coords.longitude], 16);
+  }, () => showToast('No se pudo obtener ubicación'));
+}
+
+/* ─── Fix location ─── */
+function startFix(servic) {
+  fixServic = servic;
+  const overlay = document.getElementById('fix-overlay');
+  overlay.classList.add('active');
+  overlay.style.display = 'block';
+  closePanel();
+  updateFixCoords();
+}
+
+function updateFixCoords() {
+  if (!document.getElementById('fix-overlay').classList.contains('active')) return;
+  const center = map.getCenter();
+  document.getElementById('fix-coords-live').textContent =
+    center.lat.toFixed(5) + ', ' + center.lng.toFixed(5);
+}
+
+function stopFix() {
+  fixServic = null;
+  const overlay = document.getElementById('fix-overlay');
+  overlay.classList.remove('active');
+  overlay.style.display = 'none';
+}
+
+async function confirmFix() {
+  if (!fixServic) return;
+  const center = map.getCenter();
+  const { error } = await sb.from('servicios')
+    .update({ lat: center.lat, long: center.lng })
+    .eq('servic', fixServic);
+  if (error) { showToast('❌ Error al guardar'); return; }
+  if (bdMap[fixServic]) { bdMap[fixServic].lat = center.lat; bdMap[fixServic].long = center.lng; }
+  showToast('✅ Ubicación guardada');
+  const saved = fixServic;
+  stopFix();
+  selectServic(saved);
+}
+
+function onMapClick(e) {
+  // No hacer nada si estamos en modo fix (se maneja con confirmFix)
+}
+
+/* ═══ TOAST ═══ */
+function showToast(msg, ms = 2200) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), ms);
+}
+
+/* ─── Cerrar resultados al tocar el mapa ─── */
+document.addEventListener('click', e => {
+  if (!document.getElementById('searchbar').contains(e.target)) hideResults();
+});
+
+/* ═══ ARRANQUE ═══ */
+init();
+</script>
+</body>
+</html>
