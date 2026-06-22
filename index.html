@@ -252,13 +252,15 @@ input[type=file]{display:none}
 
       <!-- ECO -->
       <div class="admin-pane" id="apane-sgps">
-        <p style="font-size:12px;color:#8b949e;margin-bottom:10px;line-height:1.6">Marcá qué servicios <b style="color:#e6edf3">pueden</b> o <b style="color:#e6edf3">no pueden</b> recibir intervención ECO. Esto aplica cuando el servicio requiere material especial que la cuadrilla ECO no tiene.</p>
+        <p style="font-size:12px;color:#8b949e;margin-bottom:10px;line-height:1.6">Marcá qué cuadrillas pueden intervenir cada servicio. <b style="color:#e6edf3">Habilitado</b>: ECO, contratista y EJESA. <b style="color:#e6edf3">Escalera H</b>: solo EJESA (poste quebrado / altura especial). <b style="color:#e6edf3">No habilitado</b>: requiere revisión.</p>
         <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center">
           <input type="text" id="sgps-search" placeholder="Buscar servicio, calle..." oninput="renderSGPS()" style="flex:1;padding:5px 9px;font-size:12px;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#e6edf3;outline:none;font-family:inherit">
           <select id="sgps-filter" onchange="renderSGPS()" style="padding:5px 8px;font-size:12px;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#e6edf3;outline:none;font-family:inherit">
             <option value="all">Todos</option>
-            <option value="eco">Solo Eco ✓</option>
-            <option value="noeco">Solo Sin eco</option>
+            <option value="habilitado">Habilitado</option>
+            <option value="no_habilitado">No habilitado</option>
+            <option value="escalera_h">Escalera H</option>
+            <option value="probable">Probable</option>
           </select>
           <span id="sgps-count" style="font-size:11px;color:#8b949e;white-space:nowrap"></span>
         </div>
@@ -496,9 +498,13 @@ async function doLogout() {
 }
 
 /* ═══════════════════════════════════════
-   ECO — tabla: eco_servicios { servic PK, estado text ('no_habilitado'|'probable') }
-   Por defecto TODOS están habilitados.
-   ecoMap: { servic → 'no_habilitado' | 'probable' }
+   ECO — tabla: eco_servicios { servic PK, estado text }
+   Estados: 'habilitado' (default) | 'no_habilitado' | 'escalera_h' | 'probable'
+   - habilitado: ECO, contratista y EJESA pueden intervenir
+   - no_habilitado: nadie de afuera puede (requiere revisión)
+   - escalera_h: solo EJESA puede (poste quebrado / altura especial)
+   - probable: vecino cercano a un no_habilitado/escalera_h, sin confirmar
+   ecoMap: { servic → estado }
 ═══════════════════════════════════════ */
 let ecoMap = {}; // servic → estado (ausente = habilitado)
 
@@ -523,14 +529,11 @@ async function setEcoEstado(servic, estado) {
   }
 }
 
-async function toggleEco(servic) {
-  const actual = getEcoEstado(servic);
-  // Ciclo: habilitado → no_habilitado → habilitado
-  const nuevo = actual === 'habilitado' ? 'no_habilitado' : 'habilitado';
+async function changeEcoEstado(servic, nuevo) {
   await setEcoEstado(servic, nuevo);
 
-  // Si se marcó no_habilitado, poner los ±2 folios dentro de ±300 como 'probable'
-  if (nuevo === 'no_habilitado') {
+  // Si se marcó no_habilitado o escalera_h, poner los ±2 folios dentro de ±300 como 'probable'
+  if (nuevo === 'no_habilitado' || nuevo === 'escalera_h') {
     const bd = bdMap[servic];
     if (bd && bd.ruta && bd.folio != null) {
       const { prev, next } = getNeighborsSplit(servic, 2);
@@ -542,7 +545,7 @@ async function toggleEco(servic) {
         }
       }
     }
-  } else {
+  } else if (nuevo === 'habilitado') {
     // Si se re-habilitó, quitar 'probable' de los vecinos que lo tenían por este servicio
     const bd = bdMap[servic];
     if (bd && bd.ruta && bd.folio != null) {
@@ -556,7 +559,6 @@ async function toggleEco(servic) {
   }
 
   renderSGPS();
-  // Refrescar panel si está abierto
   const titleEl = document.getElementById('ip-title');
   if (titleEl && titleEl.textContent.includes(servic)) {
     const inc = incData.find(d => d.servic === servic);
@@ -807,24 +809,28 @@ function renderSGPS() {
   let items    = Object.values(bdMap);
 
   if (q) items = items.filter(r => String(r.servic).includes(q) || (r.calle||'').toLowerCase().includes(q) || (r.nombres||'').toLowerCase().includes(q));
-  if (filter === 'eco')   items = items.filter(r => getEcoEstado(String(r.servic)) === 'no_habilitado');
-  if (filter === 'noeco') items = items.filter(r => getEcoEstado(String(r.servic)) === 'habilitado');
+  if (filter !== 'all') items = items.filter(r => getEcoEstado(String(r.servic)) === filter);
 
   document.getElementById('sgps-count').textContent = items.length.toLocaleString() + ' servicios';
   const list = document.getElementById('sgps-list');
   if (!items.length) { list.innerHTML='<p style="font-size:12px;color:#8b949e;padding:8px 0">Sin resultados</p>'; return; }
   list.innerHTML = '';
+  const ecoColors = { habilitado:'#3fb950', no_habilitado:'#f85149', escalera_h:'#a78bfa', probable:'#e3b341' };
+  const ecoLabels = { habilitado:'✅ Habilitado', no_habilitado:'✕ No hab.', escalera_h:'🪜 Escalera H', probable:'⚠️ Probable' };
   items.slice(0, 120).forEach(r => {
     const ecoEst = getEcoEstado(String(r.servic));
-    const ecoColors = { habilitado:'#3fb950', no_habilitado:'#f85149', probable:'#e3b341' };
-    const ecoLabels = { habilitado:'⚡ Habilitado', no_habilitado:'✕ No hab.', probable:'⚠️ Probable' };
     const div = document.createElement('div'); div.className = 'sgps-row';
     div.innerHTML = `
       <span class="sgps-servic">${r.servic}</span>
       <span class="sgps-addr">${r.calle||''} ${r.num_domic||''}</span>
       <span class="sgps-badge" style="background:${ecoColors[ecoEst]}22;color:${ecoColors[ecoEst]}">${ecoLabels[ecoEst]}</span>
       <div class="sgps-actions">
-        <button class="ua-btn" onclick="toggleEco('${r.servic}')" style="font-size:10px;padding:2px 7px">${ecoEst==='habilitado'?'Marcar no hab.':'Restablecer'}</button>
+        <select onchange="changeEcoEstado('${r.servic}',this.value)" style="font-size:10px;padding:2px 4px;border-radius:4px;border:1px solid #30363d;background:#0d1117;color:#e6edf3;font-family:inherit">
+          <option value="habilitado" ${ecoEst==='habilitado'?'selected':''}>Habilitado</option>
+          <option value="no_habilitado" ${ecoEst==='no_habilitado'?'selected':''}>No hab.</option>
+          <option value="escalera_h" ${ecoEst==='escalera_h'?'selected':''}>Escalera H</option>
+          <option value="probable" ${ecoEst==='probable'?'selected':''}>Probable</option>
+        </select>
       </div>`;
     list.appendChild(div);
   });
@@ -873,6 +879,7 @@ async function uploadBDAdmin(input) {
           tarifa:String(r['grupo_tarifa']||r['tarifa']||'').trim()||null,
           ruta:String(r['ruta']||'').trim()||null,
           seta:String(r['seta']||r['sub_distr']||'').trim()||null,
+          sucursal:String(r['sucursal']||r['region']||r['localidad']||'').trim()||null,
           folio:parseInt(r['folio']||r['nro_secuencia_rec']||'')||null,
           lat:parseCoord(r['latitud']??r['lat'],true),
           long:parseCoord(r['longitud']??r['long']??r['lon'],false),
@@ -1027,7 +1034,9 @@ function applyCol(){
       }
     }
 
-    const region = cRegion ? String(row[cRegion]||'').trim() : (bd?.sucursal || bdFallback?.sucursal || '');
+    // Normalizar región para que coincida sin importar mayúsculas/espacios
+    const regionRaw = cRegion ? String(row[cRegion]||'').trim() : (bd?.sucursal || bdFallback?.sucursal || '');
+    const region = regionRaw.toUpperCase().replace(/\s+/g,' ').trim();
 
     return{
       servic: servic || ('SIN_SERV_'+Math.random().toString(36).slice(2,6)),
@@ -1059,8 +1068,8 @@ function applyCol(){
   document.getElementById('st-gps').textContent=incData.filter(d=>d.bd&&d.bd.lat&&d.bd.long).length;
   document.getElementById('st-nf').textContent=incData.filter(d=>!d.bd).length;
 
-  // Poblar filtro de ciudades
-  const regions=[...new Set(incData.map(d=>d.region||d.bd?.sucursal||'').filter(Boolean))].sort();
+  // Poblar filtro de ciudades (usa el campo region ya normalizado)
+  const regions=[...new Set(incData.map(d=>d.region).filter(Boolean))].sort();
   const rsel=document.getElementById('filter-region');
   rsel.innerHTML='<option value="">Todas las ciudades</option>';
   regions.forEach(r=>{const o=document.createElement('option');o.value=r;o.textContent=r;rsel.appendChild(o);});
@@ -1127,6 +1136,7 @@ function renderIncList(data){
     if(isAsig) tags+=' <span class="tag asig">⚡ Asignada</span>';
     if(ginfo&&ginfo.count>1&&ginfo.isRep) tags+=` <span class="tag grupo">Grupo ×${ginfo.count}</span>`;
     if(ecoEst==='no_habilitado') tags+=' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>';
+    if(ecoEst==='escalera_h') tags+=' <span class="tag" style="background:#f3e8ff;color:#9333ea">🪜 Escalera H</span>';
     if(ecoEst==='probable') tags+=' <span class="tag addr">⚠️ Prob. eco</span>';
     if(item.bdFallback) tags+=` <span class="tag addr" title="${item.fallbackType}">📡 ${item.fallbackType?.split(':')[0]||'búsqueda'}</span>`;
     if(item.isReconexion) tags+=' <span class="tag" style="background:#f0f0f0;color:#888">↩ Reconex.</span>';
@@ -1160,7 +1170,7 @@ function filterInc(){
     (d.setaField&&d.setaField.toLowerCase().includes(q))
   );
 
-  if(region) data=data.filter(d=>(d.region||d.bd?.sucursal||'')===region);
+  if(region) data=data.filter(d=>d.region===region);
   if(hideRecon) data=data.filter(d=>!d.isReconexion);
 
   if(sort==='inc')         data.sort((a,b)=>(a.incField||'').localeCompare(b.incField||''));
@@ -1188,7 +1198,7 @@ async function filterBD(){
       const hasInc=incData.some(d=>d.servic===String(r.servic));
       const ecoEst=getEcoEstado(String(r.servic));
       const tag=hasInc?'<span class="tag hasinc">Con incidente</span>':(r.lat&&r.long?'<span class="tag coord">GPS</span>':'<span class="tag addr">Sin GPS</span>');
-      const ecoTag=ecoEst==='no_habilitado'?' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>':(ecoEst==='probable'?' <span class="tag addr">⚠️ Prob.</span>':'');
+      const ecoTag=ecoEst==='no_habilitado'?' <span class="tag nf" style="background:#fff0f0">✕ No eco</span>':(ecoEst==='escalera_h'?' <span class="tag" style="background:#f3e8ff;color:#9333ea">🪜 Escal.H</span>':(ecoEst==='probable'?' <span class="tag addr">⚠️ Prob.</span>':''));
       div.innerHTML=`<div class="ri-main">Serv. ${r.servic}</div><div class="ri-sub">${r.calle||''} ${r.num_domic||''} — ${r.nombres||''}</div><div>${tag}${ecoTag}</div>`;
       div.addEventListener('click',()=>selectServic(String(r.servic),true));
       list.appendChild(div);
@@ -1259,6 +1269,21 @@ function renderPanel(servic,inc,bd,fromBD){
     if(inc.setaField) html+=row('Seta',inc.setaField);
     if(inc.nombreField?.trim()) html+=row('Titular reclamo',inc.nombreField.trim());
     if(inc.fallbackType) html+=`<div class="ip-row"><span class="ip-lbl">Ubicado por</span><span class="ip-val" style="color:#9a6700;font-size:10px">${inc.fallbackType}</span></div>`;
+
+    // Si no hay bd (no se encontró ni por nombre/ruta/seta exacta), buscar
+    // un servicio CON GPS que comparta la misma seta como referencia aproximada
+    if(!bd && inc.setaField && inc.setaField!=='UNKNOWNSUBSTATIONID'){
+      const refServ = Object.values(bdMap).find(r=>r.seta===inc.setaField && r.lat && r.long);
+      if(refServ){
+        html+=`<div class="ip-section" style="background:#f0f6ff;border-radius:8px;padding:8px 10px;margin-top:8px">
+          <div style="font-size:10px;font-weight:600;color:#0969da;margin-bottom:4px">📍 Referencia por seta (mismo SETA, con GPS)</div>
+          <div onclick="selectServic('${refServ.servic}',true)" style="cursor:pointer;font-size:12px;color:#1f2328">
+            <b>Serv. ${refServ.servic}</b> — ${refServ.calle||''} ${refServ.num_domic||''}
+          </div>
+          <div style="font-size:10px;color:#57606a;margin-top:2px">Click para ver su ubicación aproximada en el mapa</div>
+        </div>`;
+      }
+    }
   } else {
     html+=row('N° Servicio', inc?.servic_real || servic);
   }
@@ -1281,18 +1306,26 @@ function renderPanel(servic,inc,bd,fromBD){
         </span>
       </div>`;
     }
-    // Eco button
+    // Eco — 4 estados
     const ecoEst = getEcoEstado(servic);
-    const ecoColors = { habilitado:'#1a7f37', no_habilitado:'#cf222e', probable:'#9a6700' };
-    const ecoLabels = { habilitado:'⚡ Habilitado', no_habilitado:'✕ No habilitado', probable:'⚠️ Probable' };
-    html+=`<div class="ip-row" style="align-items:center">
-      <span class="ip-lbl">Eco</span>
-      <span style="display:flex;align-items:center;gap:5px;justify-content:flex-end">
-        <span style="font-size:11px;font-weight:600;color:${ecoColors[ecoEst]}">${ecoLabels[ecoEst]}</span>
-        <button onclick="toggleEco('${servic}')" style="font-size:10px;padding:2px 7px;background:#f6f8fa;color:#57606a;border:1px solid #d0d7de;border-radius:4px;cursor:pointer;font-family:inherit;flex-shrink:0">
-          ${ecoEst==='habilitado'?'Marcar no hab.':'Restablecer'}
-        </button>
-      </span>
+    const ECO_CONF = {
+      habilitado:    { color:'#1a7f37', bg:'#dafbe1', label:'✅ Habilitado' },
+      no_habilitado: { color:'#cf222e', bg:'#ffebe9', label:'✕ No habilitado' },
+      escalera_h:    { color:'#9333ea', bg:'#f3e8ff', label:'🪜 Escalera H' },
+      probable:      { color:'#9a6700', bg:'#fff8c5', label:'⚠️ Probable' },
+    };
+    const ec = ECO_CONF[ecoEst] || ECO_CONF.habilitado;
+    html+=`<div class="ip-row" style="flex-direction:column;align-items:stretch;gap:6px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span class="ip-lbl">Habilitación</span>
+        <span style="font-size:11px;font-weight:700;color:${ec.color}">${ec.label}</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
+        <button onclick="changeEcoEstado('${servic}','habilitado')" style="padding:5px 4px;border-radius:5px;border:1px solid ${ecoEst==='habilitado'?'#1a7f37':'#d0d7de'};background:${ecoEst==='habilitado'?'#dafbe1':'#f6f8fa'};color:${ecoEst==='habilitado'?'#1a7f37':'#57606a'};font-size:10px;font-weight:600;cursor:pointer;font-family:inherit">✅ Habilitado</button>
+        <button onclick="changeEcoEstado('${servic}','no_habilitado')" style="padding:5px 4px;border-radius:5px;border:1px solid ${ecoEst==='no_habilitado'?'#cf222e':'#d0d7de'};background:${ecoEst==='no_habilitado'?'#ffebe9':'#f6f8fa'};color:${ecoEst==='no_habilitado'?'#cf222e':'#57606a'};font-size:10px;font-weight:600;cursor:pointer;font-family:inherit">✕ No hab.</button>
+        <button onclick="changeEcoEstado('${servic}','escalera_h')" style="padding:5px 4px;border-radius:5px;border:1px solid ${ecoEst==='escalera_h'?'#9333ea':'#d0d7de'};background:${ecoEst==='escalera_h'?'#f3e8ff':'#f6f8fa'};color:${ecoEst==='escalera_h'?'#9333ea':'#57606a'};font-size:10px;font-weight:600;cursor:pointer;font-family:inherit">🪜 Escalera H</button>
+        <button onclick="changeEcoEstado('${servic}','probable')" style="padding:5px 4px;border-radius:5px;border:1px solid ${ecoEst==='probable'?'#9a6700':'#d0d7de'};background:${ecoEst==='probable'?'#fff8c5':'#f6f8fa'};color:${ecoEst==='probable'?'#9a6700':'#57606a'};font-size:10px;font-weight:600;cursor:pointer;font-family:inherit">⚠️ Probable</button>
+      </div>
     </div>`;
   } else {
     html+=`<div class="ip-row"><span class="ip-lbl">BD</span><span class="ip-val" style="color:#cf222e">No encontrado</span></div>`;
@@ -1362,25 +1395,53 @@ function getNeighborsSplit(servic,n=5){
 function buildNeighborsHTML(servic){
   const{prev,next}=getNeighborsSplit(servic,5);
   if(!prev.length&&!next.length)return'';
-  let html=`<div class="ip-section"><div class="ip-section-title">Vecinos en ruta ${bdMap[servic]?.ruta||''}</div>`;
+
+  const bd=bdMap[servic];
+  const hasOwnGPS = bd && bd.lat && bd.long;
+
+  let html='';
+
+  // Si el servicio NO tiene GPS propio, mostrar el vecino con GPS más cercano (cualquier lado) como referencia rápida
+  if(!hasOwnGPS){
+    const conGPS=[...prev,...next].filter(n=>n.lat&&n.long).sort((a,b)=>a._delta-b._delta);
+    if(conGPS.length){
+      const cercano=conGPS[0];
+      const dir=prev.includes(cercano)?'anterior':'siguiente';
+      html+=`<div class="ip-section" style="background:#fff3e0;border-radius:8px;padding:9px 11px;margin-bottom:4px">
+        <div style="font-size:10px;font-weight:700;color:#9a6700;margin-bottom:4px">📍 SIN UBICACIÓN — Vecino con GPS más cercano</div>
+        <div onclick="selectServic('${cercano.servic}',false)" style="cursor:pointer;font-size:12px;color:#1f2328">
+          <b>Serv. ${cercano.servic}</b> (${dir}, Δ${cercano._delta} folios) — ${cercano.calle||''} ${cercano.num_domic||''}
+        </div>
+        <div style="font-size:10px;color:#854f0b;margin-top:2px">Usalo como referencia para ubicar este servicio</div>
+      </div>`;
+    }
+  }
+
+  html+=`<div class="ip-section"><div class="ip-section-title">Vecinos en ruta ${bd?.ruta||''}</div>`;
   html+=`<div class="nb-list">`;
 
-  prev.forEach(nb=>{
+  prev.forEach((nb,idx)=>{
     const hasGPS=nb.lat&&nb.long;
-    html+=`<div class="nb-item" onclick="selectServic('${nb.servic}',false)">
-      <span class="nb-dir ant">▲ ${nb._delta}</span>
-      <div class="nb-info"><div class="nb-servic">${nb.servic} ${hasGPS?'📍':''}</div><div class="nb-addr">${(nb.calle||'')+' '+(nb.num_domic||'')}</div></div>
+    const isClose=idx<2; // los 2 más cercanos de este lado
+    const border=isClose?'#f59e0b':'#e1e4e8';
+    const bg=isClose?'#fffbeb':'transparent';
+    html+=`<div class="nb-item" onclick="selectServic('${nb.servic}',false)" style="border:1px solid ${border};background:${bg};border-radius:6px;${isClose?'box-shadow:0 1px 4px rgba(0,0,0,.06)':''}">
+      <span class="nb-dir ant" style="${isClose?'background:#f59e0b;color:#fff;font-weight:700':''}">▲ ${nb._delta}</span>
+      <div class="nb-info"><div class="nb-servic" style="${isClose?'font-weight:700':''}">${nb.servic} ${hasGPS?'📍':''}${isClose&&idx===0?' <span style="font-size:9px;opacity:.7">más cercano</span>':''}</div><div class="nb-addr">${(nb.calle||'')+' '+(nb.num_domic||'')}</div></div>
       <span class="nb-delta">F.${nb.folio}</span>
     </div>`;
   });
 
   html+=`<div style="text-align:center;font-size:10px;font-weight:600;color:#0969da;padding:4px 0;border-top:1px dashed #e1e4e8;border-bottom:1px dashed #e1e4e8;margin:2px 0">→ Serv. ${servic} (vos)</div>`;
 
-  next.forEach(nb=>{
+  next.forEach((nb,idx)=>{
     const hasGPS=nb.lat&&nb.long;
-    html+=`<div class="nb-item" onclick="selectServic('${nb.servic}',false)">
-      <span class="nb-dir sig">▼ ${nb._delta}</span>
-      <div class="nb-info"><div class="nb-servic">${nb.servic} ${hasGPS?'📍':''}</div><div class="nb-addr">${(nb.calle||'')+' '+(nb.num_domic||'')}</div></div>
+    const isClose=idx<2;
+    const border=isClose?'#22c55e':'#e1e4e8';
+    const bg=isClose?'#f0fdf4':'transparent';
+    html+=`<div class="nb-item" onclick="selectServic('${nb.servic}',false)" style="border:1px solid ${border};background:${bg};border-radius:6px;${isClose?'box-shadow:0 1px 4px rgba(0,0,0,.06)':''}">
+      <span class="nb-dir sig" style="${isClose?'background:#22c55e;color:#fff;font-weight:700':''}">▼ ${nb._delta}</span>
+      <div class="nb-info"><div class="nb-servic" style="${isClose?'font-weight:700':''}">${nb.servic} ${hasGPS?'📍':''}${isClose&&idx===0?' <span style="font-size:9px;opacity:.7">más cercano</span>':''}</div><div class="nb-addr">${(nb.calle||'')+' '+(nb.num_domic||'')}</div></div>
       <span class="nb-delta">F.${nb.folio}</span>
     </div>`;
   });
