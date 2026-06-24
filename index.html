@@ -174,6 +174,7 @@ input[type=file]{display:none}
 .leg-row{display:flex;align-items:center;gap:6px;padding:2px 0;color:#57606a}
 .leg-dot{width:10px;height:10px;border-radius:50%;border:2px solid white;box-shadow:0 1px 3px rgba(0,0,0,.3);flex-shrink:0}
 .leg-ring{width:10px;height:10px;border-radius:50%;border:3px solid #e25c00;background:transparent;flex-shrink:0}
+@keyframes riskPulse{0%,100%{box-shadow:0 0 0 2px #cf222e,0 2px 8px rgba(207,34,46,.5)}50%{box-shadow:0 0 0 5px rgba(207,34,46,.3),0 2px 12px rgba(207,34,46,.7)}}
 </style>
 </head>
 <body>
@@ -214,6 +215,7 @@ input[type=file]{display:none}
         <div class="admin-tab" onclick="switchAdminTab('upload')">📤 Subir BD</div>
         <div class="admin-tab" onclick="switchAdminTab('sgps')">⚡ Eco</div>
         <div class="admin-tab" onclick="switchAdminTab('manual')">📋 Inc. s/serv.</div>
+        <div class="admin-tab" onclick="switchAdminTab('mapamode')">🗺️ Modo Mapa</div>
       </div>
 
       <!-- USUARIOS -->
@@ -276,10 +278,29 @@ input[type=file]{display:none}
             style="flex:1;padding:5px 9px;font-size:12px;border:1px solid #30363d;border-radius:6px;background:#0d1117;color:#e6edf3;outline:none;font-family:inherit">
           <span id="manual-count" style="font-size:11px;color:#8b949e;white-space:nowrap;align-self:center"></span>
         </div>
-      </div>
-    </div>
-  </div>
-</div>
+      </div><!-- /apane-manual -->
+
+      <!-- MODO MAPA -->
+      <div class="admin-pane" id="apane-mapamode">
+        <p style="font-size:12px;color:#8b949e;margin-bottom:16px;line-height:1.6">
+          Cuando el <b style="color:#e6edf3">modo mapa</b> está activado, todos los usuarios (supervisores, operadores, etc.) verán un botón para subir su Excel de incidentes y generar el mapa en su propia sesión.<br>
+          El modo persiste hasta que lo desactivés vos.
+        </p>
+        <div style="background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:18px 20px;display:flex;flex-direction:column;align-items:center;gap:14px">
+          <div style="display:flex;align-items:center;gap:10px">
+            <div id="mapamode-dot" style="width:12px;height:12px;border-radius:50%;background:#30363d;flex-shrink:0;transition:background .3s"></div>
+            <span id="mapamode-label" style="font-size:14px;color:#8b949e;font-weight:500">Cargando estado...</span>
+          </div>
+          <button id="mapamode-btn" onclick="toggleMapaMode()" style="padding:10px 28px;border-radius:8px;border:none;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;background:#238636;color:#fff;transition:background .2s">
+            Activar modo mapa
+          </button>
+          <span style="font-size:11px;color:#484f58;text-align:center">Los usuarios verán el botón al instante. No tienen que cerrar sesión.</span>
+        </div>
+      </div><!-- /apane-mapamode -->
+
+    </div><!-- /admin-body -->
+  </div><!-- /admin-box -->
+</div><!-- /admin-screen -->
 
 <!-- APP -->
 <div id="app">
@@ -307,23 +328,25 @@ input[type=file]{display:none}
           <span style="font-size:10px;color:#57606a;margin-left:auto" id="bd-count"></span>
         </div>
       </div>
-      <div class="sb-sec">
+      <div class="sb-sec" id="inc-section">
         <div class="slabel">2. Incidentes</div>
         <div class="st-row">
           <div class="dot empty" id="inc-dot"></div>
           <span style="font-size:12px;color:#1f2328" id="inc-status">Sin cargar</span>
         </div>
-        <label class="upload-btn" for="file-inc">
+        <!-- Admin: siempre ve el label de subir -->
+        <label class="upload-btn" id="inc-upload-label" for="file-inc" style="display:none">
           <i class="ti ti-file-alert"></i>
           <span>Subir Excel de incidentes (.xlsx / .xlsb)</span>
         </label>
+        <!-- No admin: botón que aparece solo si modo mapa está activo -->
+        <button class="upload-btn" id="inc-mapa-btn" onclick="triggerIncUpload()" style="display:none;border:none;cursor:pointer;background:#f0f6ff;border:1px solid #0969da">
+          <i class="ti ti-map-bolt" style="color:#0969da"></i>
+          <span style="color:#0969da;font-weight:500">Cargar incidentes y ver mapa</span>
+        </button>
         <input type="file" id="file-inc" accept=".xlsx,.xls,.xlsb" onchange="loadInc(this)">
-        <div id="col-sel-wrap" style="display:none">
-          <div style="font-size:10px;color:#57606a;margin-top:6px;margin-bottom:3px">Columna con N° de servicio:</div>
-          <div class="col-row">
-            <select id="col-select" onchange="applyCol()"></select>
-            <span style="font-size:10px;color:#57606a" id="col-match"></span>
-          </div>
+        <div id="col-match-wrap" style="display:none;margin-top:5px">
+          <span style="font-size:10px;color:#57606a" id="col-match"></span>
         </div>
       </div>
 
@@ -413,6 +436,7 @@ input[type=file]{display:none}
 
       <!-- LEYENDA — izquierda abajo -->
       <div class="legend" id="legend">
+        <div class="leg-row" id="leg-risk-row" style="display:none"><div style="font-size:14px;line-height:1">⚠️</div> <span style="color:#cf222e;font-weight:700">Riesgo / Cable cortado</span></div>
         <div class="leg-row"><div class="leg-dot" style="background:#0969da"></div> GPS — servicio único</div>
         <div class="leg-row"><div class="leg-dot" style="background:#7c3aed"></div> GPS — representa grupo seta/incidente</div>
         <div class="leg-row" id="leg-asig-row" style="display:none"><div class="leg-ring"></div> Cuadrilla asignada</div>
@@ -484,10 +508,23 @@ async function afterLogin(user) {
   document.getElementById('app').style.display = 'flex';
   document.getElementById('topbar-uname').textContent = user.email + ' (' + currentRole + ')';
   document.getElementById('admin-btn').style.display = currentRole === 'admin' ? 'inline-flex' : 'none';
+
+  // Admin siempre ve el label de subir incidentes
+  if (currentRole === 'admin') {
+    document.getElementById('inc-upload-label').style.display = 'flex';
+    document.getElementById('inc-mapa-btn').style.display = 'none';
+  } else {
+    document.getElementById('inc-upload-label').style.display = 'none';
+    // Para no-admin, chequear si modo mapa está activo y suscribirse a cambios
+    await checkMapaMode();
+    subscribeMapaMode();
+  }
+
   loadEcoSet();
 }
 
 async function doLogout() {
+  if (mapaModeChannel) { sbClient.removeChannel(mapaModeChannel); mapaModeChannel = null; }
   await sbClient.auth.signOut();
   currentUser = null;
   document.getElementById('login-screen').style.display = 'flex';
@@ -495,6 +532,68 @@ async function doLogout() {
   document.getElementById('admin-screen').style.display = 'none';
   document.getElementById('l-pass').value = '';
   document.getElementById('l-user').value = '';
+}
+
+/* ═══════════════════════════════════════
+   MODO MAPA — tabla: app_config { key PK, value text }
+   key = 'mapa_mode', value = 'on' | 'off'
+═══════════════════════════════════════ */
+let mapaModeChannel = null;
+
+async function checkMapaMode() {
+  const { data } = await sbClient.from('app_config').select('value').eq('key','mapa_mode').single();
+  const active = data?.value === 'on';
+  applyMapaModeUI(active);
+}
+
+function applyMapaModeUI(active) {
+  if (currentRole === 'admin') return; // admin siempre tiene el label
+  const btn = document.getElementById('inc-mapa-btn');
+  if (btn) btn.style.display = active ? 'flex' : 'none';
+}
+
+function subscribeMapaMode() {
+  mapaModeChannel = sbClient.channel('app_config_changes')
+    .on('postgres_changes',{ event:'*', schema:'public', table:'app_config', filter:'key=eq.mapa_mode' },
+      payload => {
+        const active = payload.new?.value === 'on';
+        applyMapaModeUI(active);
+      }
+    ).subscribe();
+}
+
+function triggerIncUpload() {
+  document.getElementById('file-inc').click();
+}
+
+// Estado del panel admin de modo mapa
+async function loadMapaModePanel() {
+  const { data } = await sbClient.from('app_config').select('value').eq('key','mapa_mode').single();
+  const active = data?.value === 'on';
+  _setMapaModePanelUI(active);
+}
+
+async function toggleMapaMode() {
+  const btn = document.getElementById('mapamode-btn');
+  btn.disabled = true; btn.textContent = 'Guardando...';
+  const { data } = await sbClient.from('app_config').select('value').eq('key','mapa_mode').single();
+  const wasActive = data?.value === 'on';
+  const newVal = wasActive ? 'off' : 'on';
+  await sbClient.from('app_config').upsert({ key:'mapa_mode', value: newVal });
+  _setMapaModePanelUI(!wasActive);
+  btn.disabled = false;
+}
+
+function _setMapaModePanelUI(active) {
+  const dot = document.getElementById('mapamode-dot');
+  const lbl = document.getElementById('mapamode-label');
+  const btn = document.getElementById('mapamode-btn');
+  if (!dot) return;
+  dot.style.background = active ? '#3fb950' : '#484f58';
+  lbl.textContent = active ? '🟢 Modo mapa ACTIVO — todos los usuarios pueden subir su Excel' : '⚫ Modo mapa INACTIVO — solo admins ven el botón de incidentes';
+  lbl.style.color = active ? '#3fb950' : '#8b949e';
+  btn.textContent = active ? 'Desactivar modo mapa' : 'Activar modo mapa';
+  btn.style.background = active ? '#b91c1c' : '#238636';
 }
 
 /* ═══════════════════════════════════════
@@ -511,7 +610,7 @@ let ecoMap = {}; // servic → estado (ausente = habilitado)
 async function loadEcoSet() {
   const { data } = await sbClient.from('eco_servicios').select('servic, estado');
   ecoMap = {};
-  (data || []).forEach(r => { ecoMap[String(r.servic)] = r.estado || 'no_habilitado'; });
+  (data || []).forEach(r => { ecoMap[String(r.servic)] = r.estado; });
 }
 
 // Retorna: 'habilitado' | 'no_habilitado' | 'probable'
@@ -652,12 +751,13 @@ function openAdmin() {
 function closeAdmin() { document.getElementById('admin-screen').style.display = 'none'; }
 
 function switchAdminTab(t) {
-  const ids = ['users','upload','sgps','manual'];
+  const ids = ['users','upload','sgps','manual','mapamode'];
   document.querySelectorAll('.admin-tab').forEach((el, i) => el.classList.toggle('active', ids[i] === t));
   document.querySelectorAll('.admin-pane').forEach(el => el.classList.remove('active'));
   document.getElementById('apane-' + t).classList.add('active');
-  if (t === 'sgps')   renderSGPS();
-  if (t === 'manual') renderManualInc();
+  if (t === 'sgps')     renderSGPS();
+  if (t === 'manual')   renderManualInc();
+  if (t === 'mapamode') loadMapaModePanel();
 }
 
 /* ═══════════════════════════════════════
@@ -929,6 +1029,9 @@ function parseHora(val) {
 /* ═══════════════════════════════════════
    INCIDENTES — acepta .xlsx y .xlsb
 ═══════════════════════════════════════ */
+// Columna detectada automáticamente (guardada para applyCol)
+let detectedServicCol = '';
+
 function loadInc(input){
   const file=input.files[0]; if(!file)return;
   const reader=new FileReader();
@@ -944,13 +1047,11 @@ function loadInc(input){
       });
       if(!incRows.length)return;
       const cols=Object.keys(incRows[0]);
-      const sel=document.getElementById('col-select'); sel.innerHTML='';
-      cols.forEach(c=>{
-        const o=document.createElement('option'); o.value=c; o.textContent=c;
-        if(c.toUpperCase().includes('SERVIC'))o.selected=true;
-        sel.appendChild(o);
-      });
-      document.getElementById('col-sel-wrap').style.display='block';
+      // Auto-detectar columna de servicio: primero la que contenga SERVIC, si no la primera numérica
+      detectedServicCol = cols.find(c=>c.toUpperCase().includes('SERVIC'))
+        || cols.find(c=>incRows.slice(0,5).some(r=>r[c]!=null&&r[c]!==''&&!isNaN(Number(String(r[c]).trim()))))
+        || cols[0];
+      document.getElementById('col-match-wrap').style.display='block';
       document.getElementById('inc-dot').className='dot warn';
       document.getElementById('inc-status').textContent=incRows.length+' filas'+(isDetalle?' (hoja DETALLE)':'');
       if(Object.keys(bdMap).length>0)applyCol();
@@ -966,7 +1067,7 @@ function detectKey(rows,kws){
 
 function applyCol(){
   if(!incRows.length||!Object.keys(bdMap).length)return;
-  const col=document.getElementById('col-select').value;
+  const col=detectedServicCol||Object.keys(incRows[0])[0];
   const cInc   =detectKey(incRows,['INCID','INC']);
   const cHora  =detectKey(incRows,['HORA','TIME','FECHA_HORA_SAL','FECHA']);
   const cMot   =detectKey(incRows,['MOTIVO','CAUSA','TIPO','DESC']);
@@ -1152,6 +1253,9 @@ function renderIncList(data){
   });
 }
 
+// Datos actualmente filtrados para el mapa (null = todos)
+let currentMapFilter = null;
+
 function filterInc(){
   const q         = document.getElementById('search-inc').value.toLowerCase().trim();
   const region    = document.getElementById('filter-region')?.value || '';
@@ -1179,6 +1283,10 @@ function filterInc(){
   else if(sort==='recon_last') data.sort((a,b)=>Number(a.isReconexion)-Number(b.isReconexion));
 
   renderIncList(data);
+
+  // Si hay filtro de sucursal activo, re-renderizar el mapa solo con esa sucursal
+  currentMapFilter = region ? data : null;
+  if(map) renderMap();
 }
 
 async function filterBD(){
@@ -1508,19 +1616,38 @@ function mkIconBD(){
     iconAnchor:[9,9]});
 }
 
+// Motivos que se consideran de riesgo prioritario
+const RISK_MOTIVOS = ['RIESGO SEGURIDAD DE TERCEROS','CABLE CORTADO'];
+function isRiskItem(item){
+  return RISK_MOTIVOS.some(r=>item.motField&&item.motField.toUpperCase().includes(r));
+}
+
+function mkIconRisk(){
+  // Marcador rojo grande con símbolo ⚡ para riesgos
+  return L.divIcon({
+    className:'',
+    html:`<div style="width:26px;height:26px;border-radius:50%;background:#cf222e;border:3px solid white;box-shadow:0 0 0 2px #cf222e,0 2px 8px rgba(207,34,46,.5);display:flex;align-items:center;justify-content:center;font-size:13px;animation:riskPulse 1.4s ease-in-out infinite">⚠️</div>`,
+    iconAnchor:[13,13]
+  });
+}
+
 function renderMap(){
   initMapIfNeeded();
   markers.forEach(m=>map.removeLayer(m)); markers=[];
   document.getElementById('legend').style.display='block';
 
-  const gmap=buildGroupMap();
-  let hasAsig=false;
+  // Si hay filtro activo de sucursal, usar esos datos; si no, todos
+  const sourceData = currentMapFilter || incData;
 
-  // Solo plotear representantes (1 por grupo) para incidentes
-  const toPlot=incData.filter(item=>{
+  const gmap=buildGroupMap();
+  let hasAsig=false, hasRisk=false;
+
+  // 1) Incidentes normales — solo representantes con GPS
+  const toPlot=sourceData.filter(item=>{
+    if(isRiskItem(item)) return false; // los de riesgo se plotean aparte
     if(!item.bd||!item.bd.lat||!item.bd.long)return false;
     const g=gmap[item.servic];
-    return !g||g.isRep; // único o representante del grupo
+    return !g||g.isRep;
   });
 
   toPlot.forEach(item=>{
@@ -1528,9 +1655,8 @@ function renderMap(){
     const isGroup=g&&g.count>1;
     const isAsigMap=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
     if(isAsigMap)hasAsig=true;
-    // Reconexiones: marcador gris menos prominente
     const color=item.isReconexion?'#adb5bd':(isGroup?'#7c3aed':'#0969da');
-    const m=L.marker([item.bd.lat,item.bd.long],{icon:mkIcon(color,isGroup,isAsigMap)});
+    const m=L.marker([item.bd.lat,item.bd.long],{icon:mkIcon(color,isGroup,isAsigMap),zIndexOffset:0});
     m._servic=String(item.servic);
     m.bindPopup(
       `<b>Serv. ${item.servic_real||item.servic}</b>${item.incField?' — INC '+item.incField:''}`+
@@ -1544,13 +1670,47 @@ function renderMap(){
     m.addTo(map); markers.push(m);
   });
 
-  // Mostrar row de cuadrilla asignada en leyenda
-  document.getElementById('leg-asig-row').style.display=hasAsig?'flex':'none';
+  // 2) Reclamos de RIESGO — se plotean siempre que tengan posición (propia o de referencia)
+  sourceData.filter(isRiskItem).forEach(item=>{
+    // Resolver posición: GPS propio > fallback bd > referencia por seta
+    let lat=null, lng=null, refLabel='';
+    if(item.bd&&item.bd.lat&&item.bd.long){
+      lat=item.bd.lat; lng=item.bd.long;
+      refLabel=item.bd.lat?'GPS exacto':'por dirección';
+    } else if(item.bd){
+      // Sin GPS propio pero hay bd: intentar usar vecino con GPS de la misma ruta/seta
+      const ref=item.bd.seta
+        ?Object.values(bdMap).find(r=>r.seta===item.bd.seta&&r.lat&&r.long)
+        :null;
+      if(ref){lat=ref.lat;lng=ref.long;refLabel='ref. seta: '+item.bd.seta;}
+    }
+    if(!lat||!lng)return; // sin ninguna referencia, no plotear
 
-  // Centrar
-  if(toPlot.length>0){
-    const bounds=toPlot.map(d=>[d.bd.lat,d.bd.long]);
-    bounds.length===1?map.setView(bounds[0],15):map.fitBounds(bounds,{padding:[40,40]});
+    hasRisk=true;
+    const m=L.marker([lat,lng],{icon:mkIconRisk(),zIndexOffset:1000});
+    m._servic=String(item.servic);
+    const tipoLabel=item.motField||'Riesgo';
+    m.bindPopup(
+      `<div style="font-weight:700;color:#cf222e;font-size:13px">⚠️ ${tipoLabel}</div>`+
+      `<b>Serv. ${item.servic_real||item.servic}</b>${item.incField?' — INC '+item.incField:''}<br>`+
+      `<small>${item.bd?.calle||''} ${item.bd?.num_domic||''}</small>`+
+      (refLabel?`<br><small style="color:#888">Posición: ${refLabel}</small>`:'')+
+      (lat?`<br><a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>`:'')+
+      `<br><span style="font-size:11px;color:#cf222e;font-weight:600">🚨 PRIORIDAD ALTA</span>`
+    );
+    m.on('click',()=>selectServic(String(item.servic),false));
+    m.addTo(map); markers.push(m);
+  });
+
+  // Leyenda
+  document.getElementById('leg-asig-row').style.display=hasAsig?'flex':'none';
+  document.getElementById('leg-risk-row').style.display=hasRisk?'flex':'none';
+
+  // Centrar sobre todos los marcadores visibles
+  const allPlotted=[...toPlot.map(d=>d.bd&&[d.bd.lat,d.bd.long])].filter(Boolean);
+  if(allPlotted.length>0||hasRisk){
+    const allBounds=markers.map(mk=>mk.getLatLng()).map(ll=>[ll.lat,ll.lng]);
+    allBounds.length===1?map.setView(allBounds[0],15):map.fitBounds(allBounds,{padding:[40,40]});
   }
 }
 
