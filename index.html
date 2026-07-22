@@ -311,6 +311,9 @@ input[type=file]{display:none}
       <span style="font-size:11px;color:#57606a;display:flex;align-items:center;gap:4px">
         <i class="ti ti-user-circle"></i><span id="topbar-uname">-</span>
       </span>
+      <span class="pill" id="btn-seta-summary" onclick="toggleSetaSummary()" style="display:none" title="Resumen por SET">
+        <i class="ti ti-building-factory" style="font-size:11px"></i> SETs
+      </span>
       <span class="pill info" id="admin-btn" onclick="openAdmin()" style="display:none">
         <i class="ti ti-shield" style="font-size:11px"></i> Admin
       </span>
@@ -1079,6 +1082,8 @@ function applyCol(){
   const cRuta  =detectKey(incRows,['RUTA']);
   const cFolio =detectKey(incRows,['FOLIO']);
   const cRegion=detectKey(incRows,['REGION','SUCURSAL','CIUDAD','LOCALIDAD']);
+  const cLlamada=detectKey(incRows,['ULTIMA_LLAMADA','ULTIMA LLAMADA','LAST_CALL','LLAMADA']);
+  const cHorasLlamada=detectKey(incRows,['HORAS_DESDE_LLAMADA','HORAS LLAMADA']);
 
   // Pre-index BD por nombre para búsqueda rápida
   const bdByNombre = {};
@@ -1154,6 +1159,11 @@ function applyCol(){
       estadoField:cEstado?String(row[cEstado]||'').trim():'',
       setaField:  cSeta  ?String(row[cSeta]  ||'').trim():'',
       nombreField:(cNombre?String(row[cNombre]||''):'')+(cApell?' '+String(row[cApell]||''):''),
+      // Llamada real: si FECHA_HORA_ULTIMA_LLAMADA tiene valor → el cliente realmente llamó
+      // Si es vacío/null → fue generado automáticamente por la falla de seta
+      llamadaField: cLlamada ? String(row[cLlamada]||'').trim() : '',
+      hizoClamada: cLlamada ? (row[cLlamada]!=null && String(row[cLlamada]).trim()!=='' && String(row[cLlamada]).trim()!=='NaT') : null,
+      hLlamada: cHorasLlamada ? (row[cHorasLlamada]!=null ? Number(row[cHorasLlamada]) : null) : null,
     };
   });
 
@@ -1163,6 +1173,7 @@ function applyCol(){
   document.getElementById('col-match').textContent=
     found+'/'+incData.length+' hallados'+(sinServ?` (${sinServ} sin serv.)`:'')+(conFallback?` (${conFallback} por búsqueda)`:'');
   document.getElementById('inc-dot').className='dot ok';
+  document.getElementById('btn-seta-summary').style.display='inline-flex';
   document.getElementById('stats-sec').style.display='block';
   document.getElementById('st-total').textContent=incData.length;
   document.getElementById('st-found').textContent=found;
@@ -1439,19 +1450,95 @@ function renderPanel(servic,inc,bd,fromBD){
     html+=`<div class="ip-row"><span class="ip-lbl">BD</span><span class="ip-val" style="color:#cf222e">No encontrado</span></div>`;
   }
 
-  // Grupo
+  // ── GRUPO / FALLA DE SETA ──
   if(ginfo&&ginfo.count>1){
-    html+=`<div class="ip-section"><div class="ip-section-title">Grupo (${ginfo.count} servicios afectados)</div>`;
-    const groupItems=incData.filter(d=>gmap[d.servic]?.groupKey===ginfo.groupKey&&d.servic!==servic).slice(0,8);
-    groupItems.forEach(gi=>{
-      const gbd=gi.bd;
-      html+=`<div onclick="selectServic('${gi.servic}',false)" style="font-size:11px;cursor:pointer;padding:3px 0;border-bottom:1px solid #f6f8fa;display:flex;gap:6px;align-items:center">
-        <span style="color:#0969da;font-weight:600;min-width:60px">${gi.servic}</span>
-        <span style="color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${gbd?((gbd.calle||'')+' '+(gbd.num_domic||'')):'-'}</span>
+    const groupKey = ginfo.groupKey;
+    const allGroup = incData.filter(d=>gmap[d.servic]?.groupKey===groupKey);
+    const isFallaSeta = groupKey.startsWith('INC:') && ginfo.count > 10;
+
+    // Para fallas de seta: separar los que llamaron realmente de los autogenerados
+    const llamaron   = allGroup.filter(d=>d.hizoClamada===true);
+    const autoGen    = allGroup.filter(d=>d.hizoClamada===false||d.hizoClamada===null);
+    const sinDato    = allGroup.filter(d=>d.hizoClamada===null);
+    const conLlamada = llamaron.length;
+    const totalGroup = allGroup.length;
+
+    html+=`<div class="ip-section">`;
+    html+=`<div class="ip-section-title" style="display:flex;justify-content:space-between;align-items:center">
+      <span>${isFallaSeta?'⚡ Falla de seta':'Grupo'} — ${totalGroup} servicios</span>
+      ${conLlamada>0?`<span style="font-size:10px;font-weight:700;color:#1a7f37">📞 ${conLlamada} llamaron</span>`:''}
+    </div>`;
+
+    // Resumen rápido
+    if(isFallaSeta && conLlamada>=0){
+      html+=`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;margin-bottom:8px">
+        <div style="background:#dafbe1;border-radius:6px;padding:6px 8px;text-align:center">
+          <div style="font-size:16px;font-weight:700;color:#1a7f37">${conLlamada}</div>
+          <div style="font-size:10px;color:#2d6a4f">Llamaron</div>
+        </div>
+        <div style="background:#fff8c5;border-radius:6px;padding:6px 8px;text-align:center">
+          <div style="font-size:16px;font-weight:700;color:#9a6700">${totalGroup-conLlamada}</div>
+          <div style="font-size:10px;color:#7b5e08">Autogenerados</div>
+        </div>
+        <div style="background:#f3e8ff;border-radius:6px;padding:6px 8px;text-align:center">
+          <div style="font-size:16px;font-weight:700;color:#7c3aed">${totalGroup}</div>
+          <div style="font-size:10px;color:#5b21b6">Total SET</div>
+        </div>
       </div>`;
-    });
-    if(incData.filter(d=>gmap[d.servic]?.groupKey===ginfo.groupKey).length>9){
-      html+=`<span style="font-size:10px;color:#8b949e">...y más</span>`;
+
+      // Botón para mostrar SOLO los que llamaron en el mapa
+      if(conLlamada>0){
+        html+=`<button onclick="mostrarSoloLlamadas('${groupKey}')"
+          style="width:100%;padding:6px;margin-bottom:6px;background:#dafbe1;color:#1a7f37;border:1px solid #a8e6bf;border-radius:6px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:5px">
+          <i class="ti ti-map-pins" style="font-size:13px"></i> Ver solo los que llamaron en el mapa
+        </button>`;
+      }
+    }
+
+    // Buscar otros incidentes de la misma SETA
+    const setaActual = inc?.setaField || bd?.seta || '';
+    if(setaActual){
+      const otrosIncSeta = incData.filter(d=>
+        d.setaField===setaActual &&
+        d.incField && d.incField!==inc?.incField
+      );
+      const otrosIncs = [...new Set(otrosIncSeta.map(d=>d.incField))];
+      if(otrosIncs.length>0){
+        html+=`<div style="background:#fff3e0;border-radius:6px;padding:7px 9px;margin-bottom:7px;border:1px solid #f59e0b33">
+          <div style="font-size:10px;font-weight:700;color:#92400e;margin-bottom:4px">⚠️ Otros INC en la misma seta (${setaActual})</div>`;
+        otrosIncs.forEach(oinc=>{
+          const oItems=otrosIncSeta.filter(d=>d.incField===oinc);
+          const oLlamaron=oItems.filter(d=>d.hizoClamada===true).length;
+          html+=`<div onclick="filtrarPorInc('${oinc}')"
+            style="cursor:pointer;font-size:11px;padding:3px 0;border-bottom:1px solid #fde68a;display:flex;justify-content:space-between;align-items:center">
+            <span style="color:#0969da;font-weight:600">INC ${oinc}</span>
+            <span style="color:#57606a">${oItems.length} serv.${oLlamaron?` · <b style="color:#1a7f37">${oLlamaron} llamaron</b>`:''}</span>
+          </div>`;
+        });
+        html+=`</div>`;
+      }
+    }
+
+    // Lista de los que sí llamaron (primeros 6)
+    if(llamaron.length>0){
+      html+=`<div style="font-size:10px;font-weight:700;color:#1a7f37;margin-bottom:4px">📞 Servicios que llamaron:</div>`;
+      llamaron.slice(0,6).forEach(gi=>{
+        const gbd=gi.bd;
+        html+=`<div onclick="selectServic('${gi.servic}',false)"
+          style="font-size:11px;cursor:pointer;padding:4px 6px;margin-bottom:3px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;display:flex;gap:6px;align-items:center">
+          <span style="color:#1a7f37;font-weight:700;min-width:60px">${gi.servic}</span>
+          <span style="color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${gbd?((gbd.calle||'')+' '+(gbd.num_domic||'')):'-'}</span>
+          ${gi.hLlamada!=null?`<span style="font-size:10px;color:#9a6700;flex-shrink:0">${gi.hLlamada}h</span>`:''}
+        </div>`;
+      });
+      if(llamaron.length>6) html+=`<div style="font-size:10px;color:#8b949e;padding:2px 0">...y ${llamaron.length-6} más</div>`;
+    }
+
+    // Si hay autogenerados, mostrar cuántos
+    if(totalGroup-conLlamada>0&&isFallaSeta){
+      html+=`<div style="font-size:10px;color:#8b949e;margin-top:4px">
+        + ${totalGroup-conLlamada} servicios autogenerados por el sistema (sin llamada real)
+      </div>`;
     }
     html+='</div>';
   }
@@ -1629,6 +1716,121 @@ function mkIconRisk(){
     html:`<div style="width:26px;height:26px;border-radius:50%;background:#cf222e;border:3px solid white;box-shadow:0 0 0 2px #cf222e,0 2px 8px rgba(207,34,46,.5);display:flex;align-items:center;justify-content:center;font-size:13px;animation:riskPulse 1.4s ease-in-out infinite">⚠️</div>`,
     iconAnchor:[13,13]
   });
+}
+
+/* ═══════════════════════════════════════
+   FALLA DE SETA — llamadas reales vs autogeneradas
+═══════════════════════════════════════ */
+function mostrarSoloLlamadas(groupKey) {
+  // Filtrar incData para mostrar solo los que llamaron del grupo
+  const gmap = buildGroupMap();
+  const llamaron = incData.filter(d =>
+    gmap[d.servic]?.groupKey === groupKey && d.hizoClamada === true
+  );
+  if (!llamaron.length) { alert('No hay servicios con llamada real en este grupo'); return; }
+
+  // Guardar filtro temporal
+  currentMapFilter = llamaron;
+  renderMap();
+
+  // Mostrar badge informativo
+  showMapBadge(`📞 Mostrando ${llamaron.length} servicios que llamaron`, () => {
+    currentMapFilter = null;
+    renderMap();
+  });
+}
+
+function filtrarPorInc(incField) {
+  // Filtrar la lista de incidentes por número de incidente
+  document.getElementById('search-inc').value = incField;
+  filterInc();
+  switchTab('inc');
+  // Cerrar panel
+  document.getElementById('info-panel').style.display = 'none';
+}
+
+let mapBadgeTimeout = null;
+function showMapBadge(msg, onClear) {
+  let badge = document.getElementById('map-badge');
+  if (!badge) {
+    badge = document.createElement('div');
+    badge.id = 'map-badge';
+    badge.style.cssText = 'position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1001;background:#1f2328;color:#fff;padding:7px 14px;border-radius:99px;font-size:12px;font-weight:600;display:flex;align-items:center;gap:8px;box-shadow:0 2px 8px rgba(0,0,0,.3);white-space:nowrap';
+    document.querySelector('.map-area').appendChild(badge);
+  }
+  badge.innerHTML = `${msg} <span onclick="clearMapBadge()" style="cursor:pointer;opacity:.7;font-size:14px">×</span>`;
+  badge.style.display = 'flex';
+  badge._onClear = onClear;
+  clearTimeout(mapBadgeTimeout);
+}
+
+function clearMapBadge() {
+  const badge = document.getElementById('map-badge');
+  if (badge) {
+    badge.style.display = 'none';
+    if (badge._onClear) badge._onClear();
+  }
+  currentMapFilter = null;
+  renderMap();
+}
+
+/* ═══════════════════════════════════════
+   RESUMEN DE SETAS
+═══════════════════════════════════════ */
+function buildSetaSummary() {
+  // Agrupar incidentes por seta y contar llamadas reales
+  const setaMap = {}; // seta → { incs: Set, llamadas: 0, total: 0 }
+  incData.forEach(d => {
+    const seta = d.setaField || d.bd?.seta || '';
+    if (!seta || seta === 'UNKNOWNSUBSTATIONID') return;
+    if (!setaMap[seta]) setaMap[seta] = { incs: new Set(), llamadas: 0, total: 0 };
+    if (d.incField) setaMap[seta].incs.add(d.incField);
+    setaMap[seta].total++;
+    if (d.hizoClamada === true) setaMap[seta].llamadas++;
+  });
+  return Object.entries(setaMap)
+    .map(([seta, v]) => ({ seta, incs: v.incs.size, llamadas: v.llamadas, total: v.total }))
+    .sort((a, b) => b.llamadas - a.llamadas);
+}
+
+function toggleSetaSummary() {
+  let panel = document.getElementById('seta-summary-panel');
+  if (panel) { panel.remove(); return; }
+
+  panel = document.createElement('div');
+  panel.id = 'seta-summary-panel';
+  panel.style.cssText = 'position:absolute;top:10px;right:10px;z-index:1001;background:#fff;border:1px solid #d0d7de;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.12);min-width:260px;max-height:60vh;display:flex;flex-direction:column;overflow:hidden';
+
+  const summary = buildSetaSummary();
+  let rows = summary.map(s => `
+    <div onclick="filtrarPorSeta('${s.seta}')" style="display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid #f3f4f6;cursor:pointer;transition:background .1s" onmouseover="this.style.background='#f6f8fa'" onmouseout="this.style.background=''">
+      <span style="font-size:12px;font-weight:600;color:#1f2328;min-width:70px">${s.seta}</span>
+      <div style="flex:1">
+        <div style="font-size:11px;color:#57606a">${s.incs} inc${s.incs>1?'s':''} · ${s.total} serv.</div>
+        <div style="height:4px;background:#e1e4e8;border-radius:99px;margin-top:2px">
+          <div style="height:100%;background:#1a7f37;border-radius:99px;width:${summary[0].llamadas?Math.round(s.llamadas/summary[0].llamadas*100):0}%"></div>
+        </div>
+      </div>
+      <span style="font-size:13px;font-weight:700;color:#1a7f37;min-width:28px;text-align:right">${s.llamadas}</span>
+      <span style="font-size:10px;color:#8b949e">llamadas</span>
+    </div>`).join('');
+
+  panel.innerHTML = `
+    <div style="padding:10px 12px;border-bottom:1px solid #e1e4e8;display:flex;justify-content:space-between;align-items:center;flex-shrink:0">
+      <span style="font-size:13px;font-weight:700;color:#1f2328">Resumen por SET</span>
+      <span onclick="document.getElementById('seta-summary-panel').remove()" style="cursor:pointer;color:#57606a;font-size:16px">×</span>
+    </div>
+    <div style="overflow-y:auto;flex:1">${rows || '<p style="padding:12px;font-size:12px;color:#57606a">Sin datos de seta</p>'}</div>`;
+
+  document.querySelector('.map-area').appendChild(panel);
+}
+
+function filtrarPorSeta(seta) {
+  const data = incData.filter(d => (d.setaField || d.bd?.seta || '') === seta);
+  currentMapFilter = data;
+  renderMap();
+  showMapBadge(`🏭 SET ${seta} — ${data.length} servicios`, () => { currentMapFilter = null; renderMap(); });
+  document.getElementById('seta-summary-panel')?.remove();
 }
 
 function renderMap(){
