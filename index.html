@@ -311,8 +311,8 @@ input[type=file]{display:none}
       <span style="font-size:11px;color:#57606a;display:flex;align-items:center;gap:4px">
         <i class="ti ti-user-circle"></i><span id="topbar-uname">-</span>
       </span>
-      <span class="pill" id="btn-seta-summary" onclick="toggleSetaSummary()" style="display:none" title="Resumen por SET">
-        <i class="ti ti-building-factory" style="font-size:11px"></i> SETs
+      <span class="pill" id="btn-seta-search" onclick="toggleSetaSearch()" title="Buscar SET">
+        <i class="ti ti-search" style="font-size:11px"></i> Buscar SET
       </span>
       <span class="pill info" id="admin-btn" onclick="openAdmin()" style="display:none">
         <i class="ti ti-shield" style="font-size:11px"></i> Admin
@@ -440,6 +440,7 @@ input[type=file]{display:none}
       <!-- LEYENDA — izquierda abajo -->
       <div class="legend" id="legend">
         <div class="leg-row" id="leg-risk-row" style="display:none"><div style="font-size:14px;line-height:1">⚠️</div> <span style="color:#cf222e;font-weight:700">Riesgo / Cable cortado</span></div>
+        <div class="leg-row" id="leg-falla-row" style="display:none"><div style="width:14px;height:14px;border-radius:4px;background:#7c3aed;border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.3);font-size:9px;line-height:1;display:flex;align-items:center;justify-content:center;color:#fff">⚡</div> Falla de SET (en la ubicación de la SET)</div>
         <div class="leg-row"><div class="leg-dot" style="background:#0969da"></div> GPS — servicio único</div>
         <div class="leg-row"><div class="leg-dot" style="background:#7c3aed"></div> GPS — representa grupo seta/incidente</div>
         <div class="leg-row" id="leg-asig-row" style="display:none"><div class="leg-ring"></div> Cuadrilla asignada</div>
@@ -485,6 +486,7 @@ function initSupabase() {
   document.getElementById('login-screen').style.display = 'flex';
   checkSession();
   loadBDFromSupabase();
+  loadSetasDeSupabase();
 }
 
 async function checkSession() {
@@ -524,6 +526,7 @@ async function afterLogin(user) {
   }
 
   loadEcoSet();
+  loadSetasDeSupabase();   // si antes del login no hubo permiso, reintenta ya con sesión
 }
 
 async function doLogout() {
@@ -1173,7 +1176,6 @@ function applyCol(){
   document.getElementById('col-match').textContent=
     found+'/'+incData.length+' hallados'+(sinServ?` (${sinServ} sin serv.)`:'')+(conFallback?` (${conFallback} por búsqueda)`:'');
   document.getElementById('inc-dot').className='dot ok';
-  document.getElementById('btn-seta-summary').style.display='inline-flex';
   document.getElementById('stats-sec').style.display='block';
   document.getElementById('st-total').textContent=incData.length;
   document.getElementById('st-found').textContent=found;
@@ -1220,6 +1222,235 @@ function buildGroupMap(){
     });
   });
   return result;
+}
+
+/* ═══════════════════════════════════════
+   SETs (tabla lmt_setas) y FALLAS DE SET
+   Una falla de SET = grupo (mismo incidente o misma seta) con
+   UMBRAL_FALLA_SET reclamos o más. Su punto se dibuja en la
+   ubicación de la SET, tomada de lmt_setas.
+═══════════════════════════════════════ */
+const UMBRAL_FALLA_SET = 5;
+const normSeta = s => String(s || '').trim().toUpperCase();
+const attrJS = s => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;') + "'";
+
+let setasMap = {};            // ID de SET (normalizado) → fila de lmt_setas
+let setasLoading = false;
+let setSearchMarker = null;   // marcador de la SET elegida en el buscador
+let mapExpandGroups = false;  // true = dibujar cada servicio (no solo el representante del grupo)
+let lastFallas = {};
+
+// Supabase devuelve como máximo 1000 filas por consulta: se pide por páginas
+async function fetchTodoPaginado(armar) {
+  const PAGE = 1000, out = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await armar().range(from, from + PAGE - 1);
+    if (error) { console.error('lmt_setas:', error.message); break; }
+    out.push(...data);
+    if (data.length < PAGE) break;
+  }
+  return out;
+}
+
+async function loadSetasDeSupabase() {
+  if (setasLoading || Object.keys(setasMap).length) return;
+  setasLoading = true;
+  try {
+    const rows = await fetchTodoPaginado(() => sbClient.from('lmt_setas').select('*').order('id'));
+    rows.forEach(r => { setasMap[normSeta(r.id)] = r; });
+  } catch (e) { console.error(e); }
+  setasLoading = false;
+  if (incData.length && map) renderMap();                       // reubicar fallas ya cargadas
+  if (document.getElementById('seta-search-panel')) renderSetaSearchResults();
+}
+
+// Devuelve { groupKey → info } para cada grupo con UMBRAL_FALLA_SET reclamos o más
+function computeFallas(gmap) {
+  const grupos = {};
+  incData.forEach(d => {
+    const g = gmap[d.servic];
+    if (!g) return;
+    (grupos[g.groupKey] = grupos[g.groupKey] || []).push(d);
+  });
+  const out = {};
+  Object.entries(grupos).forEach(([key, items]) => {
+    if (items.length < UMBRAL_FALLA_SET) return;
+    // SET del grupo = la más frecuente entre sus servicios
+    const cuenta = {};
+    items.forEach(d => {
+      const s = normSeta(d.setaField || d.bd?.seta);
+      if (!s || s === 'UNKNOWNSUBSTATIONID') return;
+      cuenta[s] = (cuenta[s] || 0) + 1;
+    });
+    const seta = Object.keys(cuenta).sort((a, b) => cuenta[b] - cuenta[a])[0] || '';
+    const row = seta ? setasMap[seta] : null;
+    const ubicada = !!(row && row.lat && row.long);
+    out[key] = {
+      groupKey: key, seta, setRow: row, ubicada,
+      lat: ubicada ? row.lat : null, lng: ubicada ? row.long : null,
+      items, total: items.length,
+      llamaron: items.filter(d => d.hizoClamada === true).length,
+      asignada: items.some(d => d.estadoField && d.estadoField.toUpperCase().includes('CUADRILLA')),
+      incField: (items.find(d => d.incField) || {}).incField || '',
+      repServic: (items.find(d => d.bd) || items[0]).servic,
+    };
+  });
+  lastFallas = out;
+  return out;
+}
+
+function mkIconFalla(asignada) {
+  const ring = asignada ? 'box-shadow:0 0 0 3px #e25c00,0 2px 6px rgba(0,0,0,.4);' : 'box-shadow:0 2px 6px rgba(0,0,0,.4);';
+  return L.divIcon({
+    className: '',
+    html: `<div style="width:26px;height:26px;border-radius:7px;background:#7c3aed;border:2px solid #fff;${ring}display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;line-height:1;transition:transform .15s">⚡</div>`,
+    iconAnchor: [13, 13]
+  });
+}
+
+function fallaPopupHTML(f) {
+  const k = attrJS(f.groupKey);
+  return `<div style="font-weight:700;color:#5b21b6">⚡ Falla de SET ${f.seta}</div>` +
+    `<small>${f.setRow.direccion || ''}${f.setRow.distribuidor ? ' · ' + f.setRow.distribuidor : ''}</small><br>` +
+    (f.incField ? `INC ${f.incField}<br>` : '') +
+    `<b>${f.total}</b> servicios · <b style="color:#1a7f37">${f.llamaron}</b> llamaron` +
+    (f.asignada ? '<br><span style="color:#856404;font-weight:600">⚡ Cuadrilla asignada</span>' : '') +
+    `<br><a href="https://www.google.com/maps?q=${f.lat},${f.lng}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>` +
+    (f.llamaron > 0 ? `<br><button onclick="mostrarSoloLlamadas(${k})" style="margin-top:5px;font-size:11px;padding:3px 8px;background:#dafbe1;color:#1a7f37;border:1px solid #a8e6bf;border-radius:5px;cursor:pointer;font-weight:600">📞 Ver los que llamaron</button>` : '');
+}
+
+// Click en el marcador de una falla: abre el panel con el detalle del grupo
+function selectFalla(key) {
+  const f = computeFallas(buildGroupMap())[key];
+  if (!f) return;
+  initMapIfNeeded();
+  if (f.ubicada) { map.setView([f.lat, f.lng], Math.max(map.getZoom(), 15)); pulseMarker('FALLA:' + key); }
+  const rep = f.items.find(d => d.servic === f.repServic) || f.items[0];
+  renderPanel(rep.servic, rep, rep.bd, false);
+  const body = document.getElementById('ip-body');
+  if (body) body.insertAdjacentHTML('afterbegin',
+    `<div style="background:#f3e8ff;border-radius:6px;padding:7px 9px;margin-bottom:8px;font-size:11px;color:#5b21b6">` +
+    `<b>⚡ Falla de SET ${f.seta || '(sin identificar)'}</b> — ${f.total} servicios, ${f.llamaron} llamaron.<br>` +
+    `<span style="color:#6b7280">Debajo, los datos del servicio de referencia (Serv. ${rep.servic_real || rep.servic}).</span></div>`);
+}
+
+/* ═══════════════════════════════════════
+   BUSCADOR DE SETs
+═══════════════════════════════════════ */
+function statsPorSeta() {
+  const o = {};
+  buildSetaSummary().forEach(s => { o[normSeta(s.seta)] = s; });
+  return o;
+}
+
+function toggleSetaSearch() {
+  let panel = document.getElementById('seta-search-panel');
+  if (panel) { panel.remove(); return; }
+  panel = document.createElement('div');
+  panel.id = 'seta-search-panel';
+  // left:54px deja libres los botones de zoom del mapa
+  panel.style.cssText = 'position:absolute;top:10px;left:54px;z-index:1001;background:#fff;border:1px solid #d0d7de;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.12);width:310px;max-height:70vh;display:flex;flex-direction:column;overflow:hidden';
+  panel.innerHTML = `
+    <div style="padding:9px 12px;border-bottom:1px solid #e1e4e8;display:flex;justify-content:space-between;align-items:center;flex-shrink:0">
+      <span style="font-size:13px;font-weight:700;color:#1f2328">Buscar SET</span>
+      <span onclick="document.getElementById('seta-search-panel').remove()" style="cursor:pointer;color:#57606a;font-size:16px">×</span>
+    </div>
+    <div style="padding:8px 10px;border-bottom:1px solid #e1e4e8;flex-shrink:0">
+      <input id="seta-search-input" type="text" placeholder="N° de SET, calle o distribuidor…" oninput="renderSetaSearchResults()" autocomplete="off"
+        style="width:100%;padding:6px 9px;font-size:12px;border:1px solid #d0d7de;border-radius:6px;outline:none;font-family:inherit">
+    </div>
+    <div id="seta-search-results" style="overflow-y:auto;flex:1"></div>`;
+  document.querySelector('.map-area').appendChild(panel);
+  renderSetaSearchResults();
+  setTimeout(() => document.getElementById('seta-search-input')?.focus(), 50);
+}
+
+function renderSetaSearchResults() {
+  const box = document.getElementById('seta-search-results');
+  if (!box) return;
+  const q = normSeta(document.getElementById('seta-search-input')?.value);
+  const stats = statsPorSeta();
+  const nota = t => `<p style="padding:12px;font-size:12px;color:#57606a">${t}</p>`;
+  const total = Object.keys(setasMap).length;
+
+  const fila = (id, dir, stat, tipoTag, sinGPS) => `
+    <div onclick="irASet(${attrJS(id)})" style="padding:7px 12px;border-bottom:1px solid #f3f4f6;cursor:pointer" onmouseover="this.style.background='#f6f8fa'" onmouseout="this.style.background=''">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <b style="font-size:12px;color:#1f2328">${id}</b>${tipoTag || ''}
+        ${stat ? `<span style="font-size:10px;font-weight:700;color:#1a7f37;background:#dafbe1;padding:1px 6px;border-radius:99px">📞 ${stat.llamadas} · ${stat.total} serv.</span>` : ''}
+        ${sinGPS ? '<span style="font-size:10px;color:#cf222e">sin GPS</span>' : ''}
+      </div>
+      ${dir ? `<div style="font-size:11px;color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dir}</div>` : ''}
+    </div>`;
+
+  if (!q) {
+    // Sin texto: las SETs que tienen incidentes cargados, ordenadas por llamadas
+    const lista = Object.values(stats).sort((a, b) => b.llamadas - a.llamadas || b.total - a.total);
+    if (!lista.length) { box.innerHTML = nota(total ? 'Escribí el número de SET, una calle o un distribuidor.' : 'Cargando SETs…'); return; }
+    box.innerHTML = `<div style="padding:6px 12px;font-size:10px;font-weight:700;color:#57606a;text-transform:uppercase;background:#f6f8fa">SETs con incidentes (por llamadas)</div>` +
+      lista.map(s => {
+        const r = setasMap[normSeta(s.seta)];
+        return fila(s.seta, r ? (r.direccion || r.distribuidor || '') : 'No está en la base de SETs', s, '', r && !(r.lat && r.long));
+      }).join('');
+    return;
+  }
+
+  if (!total) { box.innerHTML = nota('Cargando SETs…'); return; }
+  const esSET = r => r.tipo === 'SET' || r.tipo === 'SE';
+  let res = Object.values(setasMap).filter(r =>
+    normSeta(r.id).includes(q) ||
+    (r.direccion || '').toUpperCase().includes(q) ||
+    (r.distribuidor || '').toUpperCase().includes(q) ||
+    (r.et || '').toUpperCase().includes(q));
+  // Si se escribe solo el número (ej. 437 o 0437) la SET con ese número exacto va primero
+  const qNum = /^\d+$/.test(q) ? q.replace(/^0+/, '') : null;
+  const rank = r => {
+    const id = normSeta(r.id);
+    if (id === q) return 0;
+    if (qNum && id.replace(/^\D+/, '').replace(/^0+/, '') === qNum) return 0;
+    return id.startsWith(q) ? 1 : 2;
+  };
+  res.sort((a, b) => rank(a) - rank(b) || (esSET(b) - esSET(a)) || String(a.id).localeCompare(String(b.id)));
+  if (!res.length) { box.innerHTML = nota('Sin resultados.'); return; }
+  const mas = res.length - 40;
+  box.innerHTML = res.slice(0, 40).map(r =>
+    fila(r.id, [r.direccion, r.distribuidor].filter(Boolean).join(' · '), stats[normSeta(r.id)],
+      esSET(r) ? '' : `<span style="font-size:10px;color:#57606a;background:#eef0f2;padding:1px 6px;border-radius:99px">${r.tipo || ''}</span>`,
+      !(r.lat && r.long))
+  ).join('') + (mas > 0 ? nota(`…y ${mas} más. Escribí más para acotar.`) : '');
+}
+
+function quitarSetMarker() {
+  if (setSearchMarker && map) { map.removeLayer(setSearchMarker); }
+  setSearchMarker = null;
+}
+
+function irASet(id) {
+  const r = setasMap[normSeta(id)];
+  if (!r || !r.lat || !r.long) { alert(`La SET ${id} no tiene coordenadas en la base de SETs.`); return; }
+  initMapIfNeeded();
+  quitarSetMarker();
+  const st = statsPorSeta()[normSeta(id)];
+  setSearchMarker = L.marker([r.lat, r.long], {
+    zIndexOffset: 2000,
+    icon: L.divIcon({
+      className: '',
+      html: '<div style="width:22px;height:22px;border-radius:6px;background:#0b7285;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;line-height:1">⚡</div>',
+      iconAnchor: [11, 11]
+    })
+  }).addTo(map);
+  setSearchMarker.bindPopup(
+    `<b>⚡ ${r.id}</b>${r.tipo && r.tipo !== 'SET' && r.tipo !== 'SE' ? ' <small>(' + r.tipo + ')</small>' : ''}<br>` +
+    `<small>${r.direccion || 'Sin dirección'}</small><br>` +
+    `<small>${[r.distribuidor, r.et, r.kva ? r.kva + ' KVA' : ''].filter(Boolean).join(' · ')}</small>` +
+    (st ? `<br><span style="color:#1a7f37;font-weight:600">📞 ${st.llamadas} llamaron · ${st.total} servicios con reclamo (${st.incs} inc.)</span>` +
+          `<br><button onclick="filtrarPorSeta(${attrJS(r.id)})" style="margin-top:5px;font-size:11px;padding:3px 8px;background:#f0ebff;color:#7c3aed;border:1px solid #c4b5fd;border-radius:5px;cursor:pointer;font-weight:600">Mostrar solo esta SET en el mapa</button>` : '') +
+    `<br><a href="https://www.google.com/maps?q=${r.lat},${r.long}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>` +
+    ` · <a href="#" onclick="quitarSetMarker();return false" style="font-size:11px;color:#57606a">✕ Quitar</a>`
+  );
+  map.setView([r.lat, r.long], 17);
+  setSearchMarker.openPopup();
+  document.getElementById('seta-search-panel')?.remove();
 }
 
 /* ═══════════════════════════════════════
@@ -1297,6 +1528,7 @@ function filterInc(){
 
   // Si hay filtro de sucursal activo, re-renderizar el mapa solo con esa sucursal
   currentMapFilter = region ? data : null;
+  mapExpandGroups = false;
   if(map) renderMap();
 }
 
@@ -1343,7 +1575,10 @@ function selectServic(servic,fromBD){
   if(fromBD){
     showBDMarker(servic,bd);
   } else {
-    if(bd&&bd.lat&&bd.long){map.setView([bd.lat,bd.long],17);pulseMarker(servic);}
+    const gmS=buildGroupMap(); const gS=gmS[servic];
+    const fS=gS?computeFallas(gmS)[gS.groupKey]:null;
+    if(fS&&fS.ubicada&&!mapExpandGroups){map.setView([fS.lat,fS.lng],16);pulseMarker('FALLA:'+fS.groupKey);}
+    else if(bd&&bd.lat&&bd.long){map.setView([bd.lat,bd.long],17);pulseMarker(servic);}
     else{const m=markers.find(mk=>mk._servic===servic);if(m){map.setView(m.getLatLng(),17);pulseMarker(servic);}}
   }
   renderPanel(servic,inc,bd,fromBD);
@@ -1454,7 +1689,8 @@ function renderPanel(servic,inc,bd,fromBD){
   if(ginfo&&ginfo.count>1){
     const groupKey = ginfo.groupKey;
     const allGroup = incData.filter(d=>gmap[d.servic]?.groupKey===groupKey);
-    const isFallaSeta = groupKey.startsWith('INC:') && ginfo.count > 10;
+    const fallaInfo = computeFallas(gmap)[groupKey];
+    const isFallaSeta = !!fallaInfo;
 
     // Para fallas de seta: separar los que llamaron realmente de los autogenerados
     const llamaron   = allGroup.filter(d=>d.hizoClamada===true);
@@ -1468,6 +1704,12 @@ function renderPanel(servic,inc,bd,fromBD){
       <span>${isFallaSeta?'⚡ Falla de seta':'Grupo'} — ${totalGroup} servicios</span>
       ${conLlamada>0?`<span style="font-size:10px;font-weight:700;color:#1a7f37">📞 ${conLlamada} llamaron</span>`:''}
     </div>`;
+
+    if(fallaInfo){
+      html+= fallaInfo.ubicada
+        ? `<div style="background:#f3e8ff;border-radius:6px;padding:6px 9px;margin-bottom:7px;font-size:11px;color:#5b21b6"><b>📍 SET ${fallaInfo.seta}</b> — el punto del mapa está en la ubicación de la SET${fallaInfo.setRow.direccion?'<br><span style="color:#6b7280">'+fallaInfo.setRow.direccion+'</span>':''}</div>`
+        : `<div style="background:#fff8c5;border-radius:6px;padding:6px 9px;margin-bottom:7px;font-size:11px;color:#7b5e08">⚠️ ${fallaInfo.seta?'La SET '+fallaInfo.seta+' no tiene coordenadas en la base de SETs':'No se pudo identificar la SET de este grupo'}; el punto se muestra en un servicio de referencia.</div>`;
+    }
 
     // Resumen rápido
     if(isFallaSeta && conLlamada>=0){
@@ -1722,21 +1964,20 @@ function mkIconRisk(){
    FALLA DE SETA — llamadas reales vs autogeneradas
 ═══════════════════════════════════════ */
 function mostrarSoloLlamadas(groupKey) {
-  // Filtrar incData para mostrar solo los que llamaron del grupo
   const gmap = buildGroupMap();
-  const llamaron = incData.filter(d =>
-    gmap[d.servic]?.groupKey === groupKey && d.hizoClamada === true
-  );
+  const miembros = incData.filter(d => gmap[d.servic]?.groupKey === groupKey);
+  const llamaron = miembros.filter(d => d.hizoClamada === true);
   if (!llamaron.length) { alert('No hay servicios con llamada real en este grupo'); return; }
+  const conGPS = llamaron.filter(d => d.bd && d.bd.lat && d.bd.long).length;
+  const sinGPS = llamaron.length - conGPS;
 
-  // Guardar filtro temporal
+  if (map) map.closePopup();
   currentMapFilter = llamaron;
+  mapExpandGroups = true;   // antes solo se dibujaba el "representante" del grupo y, si no había llamado, el mapa quedaba vacío
   renderMap();
 
-  // Mostrar badge informativo
-  showMapBadge(`📞 Mostrando ${llamaron.length} servicios que llamaron`, () => {
-    currentMapFilter = null;
-    renderMap();
+  showMapBadge(`📞 ${llamaron.length} llamaron · ${conGPS} en el mapa${sinGPS ? ' · ' + sinGPS + ' sin GPS' : ''}`, () => {
+    currentMapFilter = null; mapExpandGroups = false; renderMap();
   });
 }
 
@@ -1771,6 +2012,7 @@ function clearMapBadge() {
     if (badge._onClear) badge._onClear();
   }
   currentMapFilter = null;
+  mapExpandGroups = false;
   renderMap();
 }
 
@@ -1793,44 +2035,14 @@ function buildSetaSummary() {
     .sort((a, b) => b.llamadas - a.llamadas);
 }
 
-function toggleSetaSummary() {
-  let panel = document.getElementById('seta-summary-panel');
-  if (panel) { panel.remove(); return; }
-
-  panel = document.createElement('div');
-  panel.id = 'seta-summary-panel';
-  panel.style.cssText = 'position:absolute;top:10px;right:10px;z-index:1001;background:#fff;border:1px solid #d0d7de;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.12);min-width:260px;max-height:60vh;display:flex;flex-direction:column;overflow:hidden';
-
-  const summary = buildSetaSummary();
-  let rows = summary.map(s => `
-    <div onclick="filtrarPorSeta('${s.seta}')" style="display:flex;align-items:center;gap:8px;padding:6px 12px;border-bottom:1px solid #f3f4f6;cursor:pointer;transition:background .1s" onmouseover="this.style.background='#f6f8fa'" onmouseout="this.style.background=''">
-      <span style="font-size:12px;font-weight:600;color:#1f2328;min-width:70px">${s.seta}</span>
-      <div style="flex:1">
-        <div style="font-size:11px;color:#57606a">${s.incs} inc${s.incs>1?'s':''} · ${s.total} serv.</div>
-        <div style="height:4px;background:#e1e4e8;border-radius:99px;margin-top:2px">
-          <div style="height:100%;background:#1a7f37;border-radius:99px;width:${summary[0].llamadas?Math.round(s.llamadas/summary[0].llamadas*100):0}%"></div>
-        </div>
-      </div>
-      <span style="font-size:13px;font-weight:700;color:#1a7f37;min-width:28px;text-align:right">${s.llamadas}</span>
-      <span style="font-size:10px;color:#8b949e">llamadas</span>
-    </div>`).join('');
-
-  panel.innerHTML = `
-    <div style="padding:10px 12px;border-bottom:1px solid #e1e4e8;display:flex;justify-content:space-between;align-items:center;flex-shrink:0">
-      <span style="font-size:13px;font-weight:700;color:#1f2328">Resumen por SET</span>
-      <span onclick="document.getElementById('seta-summary-panel').remove()" style="cursor:pointer;color:#57606a;font-size:16px">×</span>
-    </div>
-    <div style="overflow-y:auto;flex:1">${rows || '<p style="padding:12px;font-size:12px;color:#57606a">Sin datos de seta</p>'}</div>`;
-
-  document.querySelector('.map-area').appendChild(panel);
-}
-
 function filtrarPorSeta(seta) {
-  const data = incData.filter(d => (d.setaField || d.bd?.seta || '') === seta);
+  const data = incData.filter(d => normSeta(d.setaField || d.bd?.seta) === normSeta(seta));
   currentMapFilter = data;
+  mapExpandGroups = false;
+  if (map) map.closePopup();
   renderMap();
   showMapBadge(`🏭 SET ${seta} — ${data.length} servicios`, () => { currentMapFilter = null; renderMap(); });
-  document.getElementById('seta-summary-panel')?.remove();
+  document.getElementById('seta-search-panel')?.remove();
 }
 
 function renderMap(){
@@ -1842,22 +2054,27 @@ function renderMap(){
   const sourceData = currentMapFilter || incData;
 
   const gmap=buildGroupMap();
-  let hasAsig=false, hasRisk=false;
+  const fallas=computeFallas(gmap);
+  let hasAsig=false, hasRisk=false, hasFalla=false;
 
-  // 1) Incidentes normales — solo representantes con GPS
+  // 1) Incidentes normales — solo representantes con GPS.
+  //    Una falla de SET ubicada se dibuja en la SET (marcador 1b), no en un servicio.
+  //    Con mapExpandGroups (ver solo los que llamaron) se dibuja cada servicio.
   const toPlot=sourceData.filter(item=>{
     if(isRiskItem(item)) return false; // los de riesgo se plotean aparte
     if(!item.bd||!item.bd.lat||!item.bd.long)return false;
+    if(mapExpandGroups) return true;
     const g=gmap[item.servic];
+    if(g&&fallas[g.groupKey]&&fallas[g.groupKey].ubicada) return false;
     return !g||g.isRep;
   });
 
   toPlot.forEach(item=>{
     const g=gmap[item.servic];
-    const isGroup=g&&g.count>1;
+    const isGroup=!mapExpandGroups&&g&&g.count>1;
     const isAsigMap=item.estadoField&&item.estadoField.toUpperCase().includes('CUADRILLA');
     if(isAsigMap)hasAsig=true;
-    const color=item.isReconexion?'#adb5bd':(isGroup?'#7c3aed':'#0969da');
+    const color=(mapExpandGroups&&item.hizoClamada)?'#1a7f37':(item.isReconexion?'#adb5bd':(isGroup?'#7c3aed':'#0969da'));
     const m=L.marker([item.bd.lat,item.bd.long],{icon:mkIcon(color,isGroup,isAsigMap),zIndexOffset:0});
     m._servic=String(item.servic);
     m.bindPopup(
@@ -1866,9 +2083,26 @@ function renderMap(){
       (item.isReconexion?' <span style="color:#888">(Reconex.)</span>':'')+'<br>'+
       `<small>${item.bd.calle||''} ${item.bd.num_domic||''}</small>`+
       (isAsigMap?'<br><span style="color:#856404;font-weight:600">⚡ Cuadrilla asignada</span>':'')+
+      (mapExpandGroups&&item.hizoClamada?`<br><span style="color:#1a7f37;font-weight:600">📞 Llamó${item.hLlamada!=null&&!isNaN(item.hLlamada)?' hace '+(Math.round(item.hLlamada*10)/10)+' h':''}</span>`:'')+
       `<br><a href="https://www.google.com/maps?q=${item.bd.lat},${item.bd.long}" target="_blank" style="font-size:11px;color:#0969da">📍 Google Maps</a>`
     );
     m.on('click',()=>selectServic(String(item.servic),false));
+    m.addTo(map); markers.push(m);
+  });
+
+  // 1b) Fallas de SET — un marcador por grupo, en la ubicación de la SET
+  const fallasEnMapa=new Set();
+  sourceData.forEach(item=>{
+    const g=gmap[item.servic];
+    if(g&&fallas[g.groupKey]&&fallas[g.groupKey].ubicada) fallasEnMapa.add(g.groupKey);
+  });
+  fallasEnMapa.forEach(key=>{
+    const f=fallas[key];
+    hasFalla=true; if(f.asignada)hasAsig=true;
+    const m=L.marker([f.lat,f.lng],{icon:mkIconFalla(f.asignada),zIndexOffset:500});
+    m._servic='FALLA:'+key;
+    m.bindPopup(fallaPopupHTML(f));
+    m.on('click',()=>selectFalla(key));
     m.addTo(map); markers.push(m);
   });
 
@@ -1907,10 +2141,10 @@ function renderMap(){
   // Leyenda
   document.getElementById('leg-asig-row').style.display=hasAsig?'flex':'none';
   document.getElementById('leg-risk-row').style.display=hasRisk?'flex':'none';
+  document.getElementById('leg-falla-row').style.display=hasFalla?'flex':'none';
 
   // Centrar sobre todos los marcadores visibles
-  const allPlotted=[...toPlot.map(d=>d.bd&&[d.bd.lat,d.bd.long])].filter(Boolean);
-  if(allPlotted.length>0||hasRisk){
+  if(markers.length>0){
     const allBounds=markers.map(mk=>mk.getLatLng()).map(ll=>[ll.lat,ll.lng]);
     allBounds.length===1?map.setView(allBounds[0],15):map.fitBounds(allBounds,{padding:[40,40]});
   }
