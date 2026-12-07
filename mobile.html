@@ -108,13 +108,14 @@ html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,sans-s
 
 /* Fix location overlay */
 #fix-overlay{position:fixed;inset:0;z-index:300;pointer-events:none;display:none}
-#fix-overlay.active{pointer-events:all}
-#fix-crosshair{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;pointer-events:none}
+#fix-overlay.active{pointer-events:none} /* deja pasar toques al mapa */
+#fix-overlay #fix-banner,#fix-overlay #fix-confirm{pointer-events:auto}
+#fix-crosshair{display:none !important;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:40px;height:40px;pointer-events:none}
 #fix-crosshair::before,#fix-crosshair::after{content:'';position:absolute;background:#ef4444}
 #fix-crosshair::before{width:2px;height:100%;left:50%;transform:translateX(-50%)}
 #fix-crosshair::after{height:2px;width:100%;top:50%;transform:translateY(-50%)}
 #fix-banner{position:absolute;top:0;left:0;right:0;background:#ef4444;color:#fff;padding:14px 16px;font-size:13px;font-weight:600;display:flex;align-items:center;justify-content:space-between}
-#fix-confirm{position:absolute;bottom:env(safe-area-inset-bottom,20px);left:16px;right:16px;display:flex;gap:8px}
+#fix-confirm{position:absolute;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);left:16px;right:16px;display:flex;gap:8px}
 #fix-confirm button{flex:1;padding:14px;border-radius:12px;border:none;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer}
 #btn-fix-ok{background:#1a7f37;color:#fff}
 #btn-fix-cancel{background:#fff;color:#57606a;border:1.5px solid #d0d7de !important}
@@ -186,7 +187,7 @@ html,body{height:100%;overflow:hidden;font-family:system-ui,-apple-system,sans-s
 <div id="fix-overlay">
   <div id="fix-banner">
     <span>📍 Tocá el punto exacto en el mapa</span>
-    <span style="font-size:11px;opacity:.8" id="fix-coords-live"></span>
+    <span style="font-size:11px;opacity:.8" id="fix-coords-live">sin elegir</span>
   </div>
   <div id="fix-crosshair"></div>
   <div id="fix-confirm">
@@ -211,7 +212,7 @@ const SUPA_URL = 'https://yhawsfbtmyopffaphcdc.supabase.co';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InloYXdzZmJ0bXlvcGZmYXBoY2RjIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzg2MzI3MDUsImV4cCI6MjA5NDIwODcwNX0.yjUW6ZFe9KGqM5-3toXfQEGXKPSNb185yzcEJeF_Tzo';
 
 let sb, bdMap = {}, ecoMap = {}, rutaIndex = {};
-let map, activeMarker = null, fixServic = null, searchTimer = null;
+let map, activeMarker = null, fixServic = null, fixLatLng = null, fixMarker = null, searchTimer = null;
 let currentServic = null;
 
 /* ═══ INIT ═══ */
@@ -230,7 +231,6 @@ function initMap() {
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
   L.control.zoom({ position: 'bottomright' }).addTo(map);
   map.on('click', onMapClick);
-  map.on('move', updateFixCoords);
 }
 
 /* ═══ BD LOADING (paralelo) ═══ */
@@ -594,22 +594,18 @@ function goToMyLocation() {
 /* ─── Fix location ─── */
 function startFix(servic) {
   fixServic = servic;
+  fixLatLng = null;
   const overlay = document.getElementById('fix-overlay');
   overlay.classList.add('active');
   overlay.style.display = 'block';
+  document.getElementById('fix-coords-live').textContent = 'sin elegir';
   closePanel();
-  updateFixCoords();
-}
-
-function updateFixCoords() {
-  if (!document.getElementById('fix-overlay').classList.contains('active')) return;
-  const center = map.getCenter();
-  document.getElementById('fix-coords-live').textContent =
-    center.lat.toFixed(5) + ', ' + center.lng.toFixed(5);
 }
 
 function stopFix() {
   fixServic = null;
+  fixLatLng = null;
+  if (fixMarker) { map.removeLayer(fixMarker); fixMarker = null; }
   const overlay = document.getElementById('fix-overlay');
   overlay.classList.remove('active');
   overlay.style.display = 'none';
@@ -617,12 +613,13 @@ function stopFix() {
 
 async function confirmFix() {
   if (!fixServic) return;
-  const center = map.getCenter();
+  if (!fixLatLng) { showToast('Tocá primero un punto en el mapa'); return; }
+  const { lat, lng } = fixLatLng;
   const { error } = await sb.from('servicios')
-    .update({ lat: center.lat, long: center.lng })
+    .update({ lat: lat, long: lng })
     .eq('servic', fixServic);
   if (error) { showToast('❌ Error al guardar'); return; }
-  if (bdMap[fixServic]) { bdMap[fixServic].lat = center.lat; bdMap[fixServic].long = center.lng; }
+  if (bdMap[fixServic]) { bdMap[fixServic].lat = lat; bdMap[fixServic].long = lng; }
   showToast('✅ Ubicación guardada');
   const saved = fixServic;
   stopFix();
@@ -630,7 +627,17 @@ async function confirmFix() {
 }
 
 function onMapClick(e) {
-  // No hacer nada si estamos en modo fix (se maneja con confirmFix)
+  if (!fixServic) return;
+  fixLatLng = e.latlng;
+  if (fixMarker) {
+    fixMarker.setLatLng(e.latlng);
+  } else {
+    fixMarker = L.circleMarker(e.latlng, {
+      radius: 9, color: '#fff', weight: 3, fillColor: '#ef4444', fillOpacity: 1
+    }).addTo(map);
+  }
+  document.getElementById('fix-coords-live').textContent =
+    e.latlng.lat.toFixed(5) + ', ' + e.latlng.lng.toFixed(5);
 }
 
 /* ═══ TOAST ═══ */
